@@ -2594,6 +2594,12 @@ fclose($stdin);
 KB_EQUAL_EOF
 chmod +x /opt/killbot/kbEqual.php
 
+# Shared with solver PHP when both services run on this host.
+sudo tee /etc/tmpfiles.d/killbot-rdns.conf >/dev/null <<'KB_RDNS_TMPFILES'
+d /run/killbot/rdns 0750 www-data www-data -
+KB_RDNS_TMPFILES
+sudo systemd-tmpfiles --create /etc/tmpfiles.d/killbot-rdns.conf
+
 # Package paths need shell expansion. Quote the rest so $(...) in comments
 # is not executed as command substitution.
 cat > /opt/killbot/kb.lua <<EOF
@@ -2788,6 +2794,54 @@ function get_hostname_ips(hostname)
     end
 
     return ips
+end
+
+local ptr_cache_dir = "/run/killbot/rdns/"
+
+local function cached_reverse_dns(ip)
+    if #ip > 15 or not ip:match("^%d+%.%d+%.%d+%.%d+$") then
+        return ""
+    end
+
+    local path = ptr_cache_dir .. ip .. ".ptr"
+    local cached = io.open(path, "r")
+    if cached then
+        local record = cached:read(280) or ""
+        cached:close()
+        local expiry, hostname = record:match("^(%d+)\n([%w.%-]*)\n$")
+        if expiry and tonumber(expiry) > os.time() then
+            return hostname
+        end
+    end
+
+    local hostname = ""
+    local handle = io.popen("LC_ALL=C host " .. sh_quote(ip) .. " 2>/dev/null")
+    if handle then
+        local result = handle:read("*a") or ""
+        handle:close()
+        hostname = result:match("domain name pointer ([^%s]+)%.") or ""
+    end
+
+    if #hostname > 253 or hostname:find("[^%w.%-]") then
+        hostname = ""
+    end
+
+    -- Reserve a unique name and publish only complete records on the same filesystem.
+    local reserved, temp_name = pcall(os.tmpname)
+    if reserved then
+        local temp_path = ptr_cache_dir .. "." .. temp_name:match("[^/]+$") .. ".tmp"
+        local file = io.open(temp_path, "w")
+        if file then
+            local expiry = os.time() + (hostname == "" and 120 or 300)
+            local written = file:write(string.format("%d\n%s\n", expiry, hostname))
+            local closed = file:close()
+            if not written or not closed or not os.rename(temp_path, path) then
+                os.remove(temp_path)
+            end
+        end
+        os.remove(temp_name)
+    end
+    return hostname
 end
 
 function check_hostname(hostname, user_agent, client_ip)
@@ -3211,18 +3265,7 @@ end
         return apache2.DECLINED
     end
 
-    local hostname = ""
-    if remote_addr_org:match("^%d+%.%d+%.%d+%.%d+$") then
-        local handle = io.popen("host " .. sh_quote(remote_addr_org))
-        if handle then
-            local result = handle:read("*a")
-            handle:close()
-            if result then
-                hostname = string.match(result, "domain name pointer ([^%s]+)%.") or ""
-            end
-        end
-    end
-
+    local hostname = cached_reverse_dns(remote_addr_org)
     local is_real_bot = check_hostname(hostname, user_agent, remote_addr_org)
     
     if is_real_bot == "bot_false" then
@@ -7617,7 +7660,7 @@ if (!\$type) {
 }
 
 if (\$type=="v"){
-    echo "4.01"; 
+    echo "4.02";
     exit;
 }
 
@@ -8152,20 +8195,25 @@ SCRIPT_PATH="/opt/killbot/clean_up_unused_certs.sh"
 echo "# Clean unuser certs for KillBot
 0 0 * * 0 root $SCRIPT_PATH >> /var/log/killbot/clean_up_unused_certs.log
 #* * * * * root /opt/killbot/f2b/check_apache_and_block.sh>/var/log/killbot/check_apache_and_block.log
-* * * * * root /opt/killbot/f2b/subnet-monitor.sh run >> /var/log/killbot/subnet-monitor-cron-run.log
-30 */2 * * * root /opt/killbot/f2b/subnet-monitor.sh clear >> /var/log/killbot/subnet-monitor-cron-clear.log
 # scanner-404.sh is not scheduled: 404 counts also match a search bot re-crawling removed pages
 # Every 5 minutes. A full log scan is heavy, so a 1-minute cron overlaps itself.
 */5 * * * * root /opt/killbot/f2b/scanner-probe.sh run >> /var/log/killbot/scanner-probe-cron-run.log
-3 */3 * * * root /opt/killbot/f2b/unblock_all_countries.sh >> /var/log/killbot/unblock_all_countries.log
 0 0 * * * root /opt/killbot/official_allowed_ips.sh >> /var/log/killbot/official_allowed_ips.log 2>&1
-*/20 * * * * root /usr/sbin/logrotate -s /var/lib/logrotate-apache-20min.status /etc/logrotate.d/apache2
-*/20 * * * * root /usr/sbin/logrotate -s /var/lib/logrotate-nginx-20min.status /etc/logrotate.d/nginx
+*/5 * * * * www-data /usr/bin/find /run/killbot/rdns -maxdepth 1 -type f -mmin +10 -delete
 0 2 * * 0 root rm -rf /var/log/killbot/*
 * * * * * root /opt/killbot/check_killbot_reverse_proxy.sh >> /var/log/killbot/check_killbot_reverse_proxy.log 2>&1
 # Reload nginx/apache after Let's Encrypt cert files are replaced on the LE server
 15 3 * * 3,6 root /etc/init.d/kb reload >> /var/log/killbot/kb-reload.log 2>&1
 " | sudo tee "$CRON_FILE" > /dev/null
+
+sudo tee /etc/cron.d/killbot-common >/dev/null <<'KB_COMMON_CRON'
+# Shared KillBot and solver maintenance
+* * * * * root /opt/killbot/f2b/subnet-monitor.sh run >> /var/log/killbot/subnet-monitor-cron-run.log
+30 */2 * * * root /opt/killbot/f2b/subnet-monitor.sh clear >> /var/log/killbot/subnet-monitor-cron-clear.log
+3 */3 * * * root /opt/killbot/f2b/unblock_all_countries.sh >> /var/log/killbot/unblock_all_countries.log
+*/20 * * * * root /usr/sbin/logrotate -s /var/lib/logrotate-apache-20min.status /etc/logrotate.d/apache2
+*/20 * * * * root /usr/sbin/logrotate -s /var/lib/logrotate-nginx-20min.status /etc/logrotate.d/nginx
+KB_COMMON_CRON
 
 # flush iptables if any subnets were blocked
 if [ -f /opt/killbot/f2b/subnet-monitor.sh ]; then
