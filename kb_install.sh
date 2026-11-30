@@ -3141,6 +3141,9 @@ function handle(r)
 
     local user_agent = r.headers_in["User-Agent"] or ""
     local remote_addr = r.subprocess_env["REAL_REMOTE_ADDR"] or ""
+    if remote_addr == "" then
+        remote_addr = r.useragent_ip or ""
+    end
     local kb_session = r.subprocess_env["KBSESSION"] or ""
     local http_host = r.headers_in["Host"] or ""
     local http_host2 = ""

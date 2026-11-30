@@ -470,30 +470,16 @@ $captcha_code = ($captcha_type === 'straight') ? $captcha_code_straight : $captc
  * ========================================================= */
 
 
-$ips = array();
-
-$cliForwardedFor = $kb_cli_xff;
-$cliRemoteAddr = $kb_cli_ip;
-$user_agent = $kb_cli_ua;
-
-$httpXForwardedFor = isset($_SERVER['HTTP_X_FORWARDED_FOR']) 
-    ? $_SERVER['HTTP_X_FORWARDED_FOR'] 
-    : $cliForwardedFor;
-
-$remoteAddr = isset($_SERVER['REMOTE_ADDR']) 
-    ? $_SERVER['REMOTE_ADDR'] 
-    : $cliRemoteAddr;
-
-$user_agent = isset($_SERVER['HTTP_USER_AGENT']) 
-    ? $_SERVER['HTTP_USER_AGENT'] 
-    : $user_agent;
-    
-if (!empty($httpXForwardedFor)) {
-    $ips = explode(",", (string) $httpXForwardedFor);
+$remoteAddr = $_SERVER['REMOTE_ADDR'] ?? '';
+$user_agent = $_SERVER['HTTP_USER_AGENT'] ?? '';
+if (PHP_SAPI === 'cli') {
+    $remoteAddr = $kb_cli_ip ?: $remoteAddr;
+    $user_agent = $kb_cli_ua ?? $user_agent;
+    if (!filter_var($remoteAddr, FILTER_VALIDATE_IP)) {
+        $remoteAddr = trim(explode(',', (string) $kb_cli_xff, 2)[0]);
+    }
 }
-
-$real_remote_addr = (string) (!empty($ips[0]) ? $ips[0] : ($remoteAddr ?? ''));
-$user_agent = (string) ($user_agent ?? '');
+$real_remote_addr = filter_var($remoteAddr, FILTER_VALIDATE_IP) ?: '';
 
 if (!class_exists('KbCnJsEmbeddedStop', false)) {
     class KbCnJsEmbeddedStop extends Exception {}
