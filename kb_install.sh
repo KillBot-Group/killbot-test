@@ -2284,15 +2284,13 @@ FILE="/opt/killbot/official_allowed_ips.sh"
     fi
 
 FILE="/opt/killbot/html/FakeBot.php"
-if [ ! -f "$FILE" ]; then
-    kb_download "$FILE" "html/FakeBot.html"
-
-    if [ $? -eq 0 ]; then
-        echo "FakeBot page loaded."
-    else
-        echo "Error loading the FakeBot page."
-        exit 1
-    fi
+fakebot_tmp=$(mktemp "${FILE}.XXXXXXXX") || exit 1
+if kb_download "$fakebot_tmp" "html/FakeBot.html" && chmod 0644 "$fakebot_tmp" && mv -fT -- "$fakebot_tmp" "$FILE"; then
+    echo "FakeBot page loaded."
+else
+    rm -f -- "$fakebot_tmp"
+    echo "Error loading the FakeBot page." >&2
+    exit 1
 fi
 
 

@@ -1,38 +1,20 @@
 <?php
-$ips = array();
-
-$kb_cli_xff = getenv('KB_CLI_XFF');
-$kb_cli_ip = getenv('KB_CLI_IP');
-$kb_cli_ua = getenv('KB_CLI_UA');
-if ($kb_cli_xff === false) {
-    $kb_cli_xff = (isset($argc) && $argc > 1) ? $argv[1] : null;
-}
-if ($kb_cli_ip === false) {
-    $kb_cli_ip = (isset($argc) && $argc > 2) ? $argv[2] : null;
-}
-if ($kb_cli_ua === false) {
-    $kb_cli_ua = (isset($argc) && $argc > 3) ? $argv[3] : null;
-}
-
-$httpXForwardedFor = isset($_SERVER['HTTP_X_FORWARDED_FOR']) 
-    ? $_SERVER['HTTP_X_FORWARDED_FOR'] 
-    : $kb_cli_xff;
-
-$remoteAddr = isset($_SERVER['REMOTE_ADDR']) 
-    ? $_SERVER['REMOTE_ADDR'] 
-    : $kb_cli_ip;
-    
-$user_agent = isset($_SERVER['HTTP_USER_AGENT']) 
-    ? $_SERVER['HTTP_USER_AGENT'] 
-    : $kb_cli_ua;
-
-if (!empty($httpXForwardedFor)) {
-    $ips = explode(",", $httpXForwardedFor);
+$remoteAddr = $_SERVER['REMOTE_ADDR'] ?? '';
+$userAgent = $_SERVER['HTTP_USER_AGENT'] ?? '';
+if (PHP_SAPI === 'cli') {
+    $remoteAddr = getenv('KB_CLI_IP') ?: ($argv[2] ?? $remoteAddr);
+    $userAgent = getenv('KB_CLI_UA');
+    if ($userAgent === false) {
+        $userAgent = $argv[3] ?? ($_SERVER['HTTP_USER_AGENT'] ?? '');
+    }
+    if (!filter_var($remoteAddr, FILTER_VALIDATE_IP)) {
+        $forwardedFor = getenv('KB_CLI_XFF') ?: ($argv[1] ?? '');
+        $remoteAddr = trim(explode(',', $forwardedFor, 2)[0]);
+    }
 }
 
-$real_remote_addr = !empty($ips[0]) ? $ips[0] : $remoteAddr;
-
-
+$remoteAddr = filter_var($remoteAddr, FILTER_VALIDATE_IP) ?: '';
+$titleDetails = "[$remoteAddr] [$userAgent]";
 ?>
 <!DOCTYPE html>
 <html lang="ru">
@@ -44,18 +26,15 @@ $real_remote_addr = !empty($ips[0]) ? $ips[0] : $remoteAddr;
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
 
-    <title id="pageTitle">Fake Bot [<?=$real_remote_addr?>] [<?=htmlspecialchars($user_agent)?>]...</title>
+    <title id="pageTitle">Fake Bot <?=htmlspecialchars($titleDetails, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')?>...</title>
     <script>
         title_ru = "\u0423\u0432\u0435\u0434\u043e\u043c\u043b\u0435\u043d\u0438\u0435...";
         title_en = "Notice...";
         title_zh = "\u901a\u77e5...";
-        if (navigator.language.substring(0,2)=="ru"){    
-            title = title_ru;
-        }
-        if (navigator.language.substring(0,2)=="zh"){
-            title = title_zh;
-        }
-        document.getElementById("pageTitle").textContent = title+"[<?=$real_remote_addr?>]";
+        const language = navigator.language.substring(0, 2);
+        const notice = language === "ru" ? title_ru : language === "zh" ? title_zh : title_en;
+        const pageTitle = document.getElementById("pageTitle");
+        pageTitle.textContent = notice + " " + pageTitle.textContent.slice("Fake Bot ".length);
     </script>
     <style>
         body, html {
@@ -123,7 +102,7 @@ $real_remote_addr = !empty($ips[0]) ? $ips[0] : $remoteAddr;
     <div class="container">
     
         <div id="message"></div>
-        <div id="ip"></div>
+        <div id="ip" style="font-size: 10px; word-break: break-all;">UserAgent=<?=htmlspecialchars($userAgent, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')?>; ip=<?=htmlspecialchars($remoteAddr, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')?></div>
         <a class="btn-reload" id="btn-reload" href="/">Try again</a>
         <script>
             Lang = navigator.language.substring(0, 2);
@@ -136,7 +115,6 @@ $real_remote_addr = !empty($ips[0]) ? $ips[0] : $remoteAddr;
             text_button_ru = "\u041f\u043e\u043f\u0440\u043e\u0431\u043e\u0432\u0430\u0442\u044c \u0435\u0449\u0451 \u0440\u0430\u0437";            
             text_button_zh = "\u518d\u6b21\u5c1d\u8bd5"; 
             
-            ua=navigator.userAgent.toLowerCase();
             button = text_button;            
             message = message_bot_en;
             
@@ -150,10 +128,7 @@ $real_remote_addr = !empty($ips[0]) ? $ips[0] : $remoteAddr;
                 message = message_bot_zh;
             }
             
-            ua_ip = "<div style='font-size: 10px; word-break: break-all;'>UserAgent=" + ua + "; ip=<?=$real_remote_addr?></div>";
-
             document.getElementById("message").innerHTML = message;
-            document.getElementById("ip").innerHTML = ua_ip;
             document.getElementById("btn-reload").innerHTML = button;
             
         </script>        
