@@ -7741,7 +7741,8 @@ if (\$type == "access_log") {
         echo "no log";
         exit;
     }
-    \$cmd = sprintf('tail -n 1000 %s 2>/dev/null', escapeshellarg(\$log_file));
+    \$line_limit = (\$log_kind === "") ? 1000 : 5000;
+    \$cmd = sprintf('tail -n %d %s 2>/dev/null', \$line_limit, escapeshellarg(\$log_file));
     \$out = shell_exec(\$cmd);
     echo (\$out === null || \$out === false) ? '' : \$out;
     exit;
@@ -7913,7 +7914,13 @@ if (\$type == "check_host") {
     exit;
 }
 
-if (\$type == "log_download" || \$type == "log_download_error"){
+\$log_download_kinds = [
+    "log_download" => "access",
+    "log_download_error" => "error",
+    "log_download_verified" => "verified.access",
+    "log_download_passed" => "passed.access",
+];
+if (isset(\$log_download_kinds[\$type])) {
 
     if (!\$domain_no_www) {
         die("no domain arg");
@@ -7922,7 +7929,7 @@ if (\$type == "log_download" || \$type == "log_download_error"){
         die("Invalid domain");
     }
 
-    \$kind = (\$type == "log_download_error") ? "error" : "access";
+    \$kind = \$log_download_kinds[\$type];
     \$log_file = '/var/log/apache2/' . \$domain_no_www . '.' . \$kind . '.log';
 
     \$size_cmd = sprintf(

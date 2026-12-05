@@ -13,6 +13,8 @@ fi
 case "$KIND" in
     access) FILE="/var/log/apache2/${DOMAIN}.access.log" ;;
     error) FILE="/var/log/apache2/${DOMAIN}.error.log" ;;
+    verified.access) FILE="/var/log/apache2/${DOMAIN}.verified.access.log" ;;
+    passed.access) FILE="/var/log/apache2/${DOMAIN}.passed.access.log" ;;
     *)
         echo "Invalid log type" >&2
         exit 1
