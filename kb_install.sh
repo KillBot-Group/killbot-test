@@ -3007,6 +3007,50 @@ local function is_ip_in_allowed_url(ip)
     return false
 end
 
+local function is_ip_in_subnet_monitor_whitelist(ip)
+    local ip_num = ipv4_to_number(ip)
+    if not ip_num then
+        return false
+    end
+
+    local config = io.open("/opt/killbot/f2b/subnet-monitor.conf", "r")
+    if not config then
+        return false
+    end
+
+    local enabled = false
+    for line in config:lines() do
+        local setting = line:match("^%s*ALLOW_SITE_BYPASS%s*=%s*([^#]*)")
+        if setting then
+            enabled = setting:match("^1%s*$") ~= nil
+        end
+    end
+    config:close()
+    if not enabled then
+        return false
+    end
+
+    local whitelist = io.open("/opt/killbot/f2b/subnet-monitor-whitelist.conf", "r")
+    if not whitelist then
+        return false
+    end
+
+    for line in whitelist:lines() do
+        local entry = line:match("^%s*([^#]-)%s*#") or line:match("^%s*(.-)%s*$")
+        local first, last = entry:match("^([%d%.]+)%-([%d%.]+)$")
+        local first_ip = first and ipv4_to_number(first)
+        local last_ip = last and ipv4_to_number(last)
+        if ipv4_to_number(entry) == ip_num or ip_in_cidr(ip, entry) or
+            (first_ip and last_ip and first_ip <= ip_num and ip_num <= last_ip) then
+            whitelist:close()
+            return true
+        end
+    end
+
+    whitelist:close()
+    return false
+end
+
 local function log_escape(value)
     value = tostring(value or "")
     value = value:gsub("[\r\n]", " ")
@@ -3178,6 +3222,11 @@ function handle(r)
 
     if is_ip_in_allowed_url(remote_addr) then
         log_passed(r, "ip_official_whitelist")
+        return apache2.DECLINED
+    end
+
+    if is_ip_in_subnet_monitor_whitelist(remote_addr) then
+        log_passed(r, "ip_subnet_monitor_whitelist")
         return apache2.DECLINED
     end
 

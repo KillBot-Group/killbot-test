@@ -77,8 +77,20 @@ BLOCK_MODE="$DEFAULT_BLOCK_MODE"
 
 # Path to the whitelist file
 WHITELIST_FILE="$WHITELIST_FILE"
+
+# Set to 1 to let IPs in subnet-monitor-whitelist.conf skip website verification.
+ALLOW_SITE_BYPASS=0
 EOF
     echo "Configuration file created: $CONFIG_FILE"
+fi
+
+# Add the disabled default to existing configs without changing an explicit setting.
+if [ -f "$CONFIG_FILE" ] && ! grep -qE '^[[:space:]]*ALLOW_SITE_BYPASS[[:space:]]*=' "$CONFIG_FILE"; then
+    cat >> "$CONFIG_FILE" <<'EOF'
+
+# Set to 1 to let IPs in subnet-monitor-whitelist.conf skip website verification.
+ALLOW_SITE_BYPASS=0
+EOF
 fi
 
 # ================== WHITELIST ==================
