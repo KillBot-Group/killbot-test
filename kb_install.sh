@@ -999,7 +999,7 @@ add_if_missing "client_max_body_size" "client_max_body_size 256M;"
 add_if_missing "charset" "charset off;"
 add_if_missing "proxy_buffer_size" "proxy_buffer_size 128k;"
 add_if_missing "proxy_buffers" "proxy_buffers 8 256k;"
-#add_if_missing "proxy_busy_buffers_size" "proxy_busy_buffers_size 64k;"
+# Let nginx derive proxy_busy_buffers_size from the effective buffers in each scope.
 
 add_if_missing "map_hash_bucket_size" "map_hash_bucket_size 64;"
 add_if_missing "map_hash_max_size" "map_hash_max_size 4096;"
@@ -1133,7 +1133,7 @@ kb_write_block_hidden_files_snippet
 add_if_missing 'limit_req zone=per_host' 'limit_req zone=per_host burst=150 nodelay;'
 add_if_missing 'limit_req_zone "\$host"' 'limit_req_zone "\$host" zone=per_host:40m rate=500r/s;'
 
-add_if_missing 'limit_req zone=per_url' 'limit_req zone=per_url burst=50 nodelay;'
+add_if_missing 'limit_req zone=per_url' 'limit_req zone=per_url burst=150 nodelay;'
 add_if_missing 'limit_req_zone "\$host\$uri"' 'limit_req_zone "\$host\$uri" zone=per_url:10m rate=200r/m;'
 
 
