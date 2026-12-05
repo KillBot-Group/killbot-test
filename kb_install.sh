@@ -588,7 +588,7 @@ kb_nginx_install_pkg() {
                 best="$debver"
             fi
         fi
-    done < <(apt-cache madison nginx 2>/dev/null | awk '{print $3}')
+    done < <(apt-cache madison nginx 2>/dev/null | awk '$5 ~ /^https:\/\/nginx\.org\/packages\/ubuntu\/?$/ {print $3}')
     if [ -z "$best" ]; then
         echo "ERROR: nginx.org has no nginx package >= ${KB_NGINX_MIN}." >&2
         apt-cache madison nginx >&2 || true
@@ -601,6 +601,26 @@ kb_nginx_install_pkg() {
         install "nginx=${best}"
 }
 
+kb_check_nginx_package_origin() {
+    local installed version
+    installed=$(dpkg-query -W -f='${db:Status-Status} ${Version}' nginx 2>/dev/null || true)
+    if [[ "$installed" == "installed "* ]]; then
+        version="${installed#installed }"
+        if apt-cache madison nginx | awk -v version="$version" '
+            $3 == version && $5 ~ /^https?:\/\/(([a-z0-9-]+\.)*archive\.ubuntu\.com|security\.ubuntu\.com|ports\.ubuntu\.com|nginx\.org)\// { found = 1 }
+            END { exit !found }
+        '; then
+            return 0
+        fi
+    elif ! command -v nginx >/dev/null 2>&1; then
+        return 0
+    fi
+
+    echo "ERROR: Installed nginx (${version:-unmanaged}) is not available from a recognized Ubuntu or nginx.org repository." >&2
+    echo "Update nginx manually using your package provider, then run kb_install.sh again." >&2
+    return 1
+}
+
 kb_install_current_nginx() {
     local ver
     ver="$(kb_nginx_version)"
@@ -610,6 +630,7 @@ kb_install_current_nginx() {
         return 0
     fi
 
+    kb_check_nginx_package_origin || return 1
     echo "nginx ${ver:-not installed} is below ${KB_NGINX_MIN}. Installing official stable from nginx.org..."
     kb_enable_nginx_official_repo
     kb_nginx_install_pkg
