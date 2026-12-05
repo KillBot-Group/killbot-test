@@ -2925,7 +2925,6 @@ local function path_allowed(path)
     return false
 end
 
-local allowed_ips_cache = nil
 
 local function ipv4_to_number(ip)
     local a, b, c, d = ip:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
@@ -2965,41 +2964,25 @@ local function ip_in_cidr(ip, cidr)
     return math.floor(ip_num / block_size) == math.floor(net_num / block_size)
 end
 
-local function load_allowed_prefixes(filename)
-    local prefixes = {}
-    local file = io.open(filename, "r")
-    if not file then
-        return prefixes
-    end
-
-    for line in file:lines() do
-        line = line:gsub("^%s+", ""):gsub("%s+$", "")
-        if line ~= "" and not line:match("^#") then
-            prefixes[#prefixes + 1] = line
-        end
-    end
-
-    file:close()
-    return prefixes
-end
-
-local function is_ip_in_allowed_url(ip, host)
+local function is_ip_in_allowed_url(ip)
     if not ip or ip == "" then
         return false
     end
 
-    local allowed_file = "/opt/killbot/settings/kb_domain/official_allowed_ips_genetated.txt"
-
-    if not allowed_ips_cache then
-        allowed_ips_cache = load_allowed_prefixes(allowed_file)
+    local file = io.open("/opt/killbot/settings/kb_domain/official_allowed_ips_genetated.txt", "r")
+    if not file then
+        return false
     end
 
-    for i = 1, #allowed_ips_cache do
-        if ip_in_cidr(ip, allowed_ips_cache[i]) then
+    for line in file:lines() do
+        local prefix = line:match("^%s*(.-)%s*$")
+        if ip_in_cidr(ip, prefix) then
+            file:close()
             return true
         end
     end
 
+    file:close()
     return false
 end
 
@@ -3172,7 +3155,7 @@ function handle(r)
         return apache2.DONE
     end
 
-    if is_ip_in_allowed_url(remote_addr, http_host) then
+    if is_ip_in_allowed_url(remote_addr) then
         log_passed(r, "ip_official_whitelist")
         return apache2.DECLINED
     end

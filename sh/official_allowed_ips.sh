@@ -64,20 +64,23 @@ process_domain() {
         
     done < "$urls_file"
     
-    # Check whether any IP ranges were found
-    if [ -s "$temp_file" ]; then
-        # Sort and unique
-        sort -u "$temp_file" > "$output_file"
-        local count=$(wc -l < "$output_file")
-        echo "  Saved $count IP ranges to: $output_file"
-    else
-        echo "  No IP ranges found"
-        > "$output_file"
+    # Publish a complete list so Lua can read it while this script refreshes it.
+    local staged_file
+    if ! staged_file=$(mktemp "${output_file}.XXXXXX"); then
+        rm -f "$temp_file"
+        return 1
     fi
-    
-    # Remove the temp file
+
+    if ! sort -u "$temp_file" > "$staged_file" ||
+       ! chmod 0644 "$staged_file" ||
+       ! mv -f "$staged_file" "$output_file"; then
+        rm -f "$temp_file" "$staged_file"
+        return 1
+    fi
+
     rm -f "$temp_file"
-    
+    echo "  Published IP ranges to: $output_file"
+
     return 0
 }
 
