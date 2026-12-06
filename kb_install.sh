@@ -6662,42 +6662,30 @@ fi
 
 NGINX_ROTATE_CONF="/etc/logrotate.d/nginx"
 
-if [ ! -f "$NGINX_ROTATE_CONF" ]; then
-    echo "Creating new Nginx log rotation configuration"
-    cat <<EOF | sudo tee "$NGINX_ROTATE_CONF"
-/var/log/nginx/*.log /var/log/apache2/access-nginx.log {
+sudo tee "$NGINX_ROTATE_CONF" >/dev/null <<'KB_NGINX_LOGROTATE' || exit 1
+/var/log/nginx/*.log {
     daily
-    size 100M
+    maxsize 1G
     missingok
     rotate 3
+    nodateext
     compress
     delaycompress
     notifempty
-    create 640 www-data adm
+    create 0640 www-data adm
     sharedscripts
+    prerotate
+        if [ -d /etc/logrotate.d/httpd-prerotate ]; then
+            run-parts /etc/logrotate.d/httpd-prerotate
+        fi
+    endscript
     postrotate
-        [ -s /run/nginx.pid ] && kill -USR1 \`cat /run/nginx.pid\`
+        if systemctl is-active --quiet nginx.service; then
+            systemctl kill --kill-who=main --signal=USR1 nginx.service
+        fi
     endscript
 }
-EOF
-else
-    echo "Updating existing Nginx log rotation configuration"
-
-    # Update rotate parameter
-    if grep -q "^[[:space:]]*rotate[[:space:]]" "$NGINX_ROTATE_CONF"; then
-        sudo sed -i 's/^\([[:space:]]*rotate[[:space:]]*\)[0-9]\+/\13/' "$NGINX_ROTATE_CONF"
-    else
-        sudo sed -i '/daily/a \    rotate 3' "$NGINX_ROTATE_CONF"
-    fi
-
-    # Update size parameter
-    if grep -q "^[[:space:]]*size[[:space:]]" "$NGINX_ROTATE_CONF"; then
-        sudo sed -i 's/^\([[:space:]]*size[[:space:]]*\)[0-9]\+[kKmMgG]\?/\120M/' "$NGINX_ROTATE_CONF"
-    else
-        sudo sed -i '/daily/a \    size 100M' "$NGINX_ROTATE_CONF"
-    fi
-fi
-
+KB_NGINX_LOGROTATE
 
 # Display the final configuration
 echo "Current log rotation configuration:"
@@ -8273,7 +8261,8 @@ sudo tee /etc/cron.d/killbot-common >/dev/null <<'KB_COMMON_CRON'
 30 */2 * * * root /opt/killbot/f2b/subnet-monitor.sh clear >> /var/log/killbot/subnet-monitor-cron-clear.log
 3 */3 * * * root /opt/killbot/f2b/unblock_all_countries.sh >> /var/log/killbot/unblock_all_countries.log
 */20 * * * * root /usr/sbin/logrotate -s /var/lib/logrotate-apache-20min.status /etc/logrotate.d/apache2
-*/20 * * * * root /usr/sbin/logrotate -s /var/lib/logrotate-nginx-20min.status /etc/logrotate.d/nginx
+# Share state with the system logrotate service to serialize rotations.
+* * * * * root /usr/sbin/logrotate /etc/logrotate.d/nginx
 KB_COMMON_CRON
 
 # flush iptables if any subnets were blocked
