@@ -8246,7 +8246,7 @@ echo "# Clean unuser certs for KillBot
 #* * * * * root /opt/killbot/f2b/check_apache_and_block.sh>/var/log/killbot/check_apache_and_block.log
 # scanner-404.sh is not scheduled: 404 counts also match a search bot re-crawling removed pages
 # scanner-probe is paused while investigating server latency.
-#*/5 * * * * root /opt/killbot/f2b/scanner-probe.sh run >> /var/log/killbot/scanner-probe-cron-run.log
+*/5 * * * * root /opt/killbot/f2b/scanner-probe.sh run >> /var/log/killbot/scanner-probe-cron-run.log
 0 0 * * * root /opt/killbot/official_allowed_ips.sh >> /var/log/killbot/official_allowed_ips.log 2>&1
 */5 * * * * www-data /usr/bin/find /run/killbot/rdns -maxdepth 1 -type f -mmin +10 -delete
 0 2 * * 0 root rm -rf /var/log/killbot/*
