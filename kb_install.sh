@@ -5596,11 +5596,12 @@ chmod 775 "/opt/killbot/settings/\${domain_without_www}"
 FILE1="/etc/apache2/sites-enabled/\$domain_without_www-killbot.conf"
 FILE2="/etc/apache2/sites-enabled/\$domain_without_www.conf"
 FILE3="/etc/nginx/sites-enabled/\$domain_without_www.conf"
+FILE4="/opt/killbot/lua/\$domain_without_www.lua"
+APPLIED_CONFIG_DIR="/run/killbot/applied-config"
+install -d -o root -g root -m 0755 "\$APPLIED_CONFIG_DIR" || exit 1
 
 get_apache_hash() {
-    H1=\$(md5sum "\$FILE1" 2>/dev/null | awk '{print \$1}' || echo "\$FILE1")
-    H2=\$(md5sum "\$FILE2" 2>/dev/null | awk '{print \$1}' || echo "\$FILE2")
-    echo "\${H1}\${H2}" | md5sum | awk '{print \$1}'
+    { md5sum "\$FILE1" "\$FILE2" "\$FILE4" 2>/dev/null || true; } | md5sum | awk '{print \$1}'
 }
 
 get_nginx_hash() {
@@ -6256,25 +6257,38 @@ fi
 NEW_APACHE_HASH=\$(get_apache_hash)
 NEW_NGINX_HASH=\$(get_nginx_hash)
 
-if [ "\$CURRENT_APACHE_HASH" != "\$NEW_APACHE_HASH" ]; then
-    echo "Reloading apache..."
-    if systemctl is-active --quiet apache2; then
-        kb_systemctl_retry reload apache2 || exit 1
-    else
-        kb_systemctl_retry start apache2 || exit 1
+# A previous run may have written the files and failed before reloading.
+# Record a hash only after systemd has accepted start or reload.
+kb_apply_service_config() {
+    local service="\$1" previous_hash="\$2" new_hash="\$3"
+    local state_file="\$APPLIED_CONFIG_DIR/\$domain_without_www.\$service"
+    local applied_hash="" action staged_state
+    if [ -f "\$state_file" ]; then
+        IFS= read -r applied_hash < "\$state_file" || return 1
     fi
-    echo "\$(date '+%F %T') install.sh reloaded apache: \$CURRENT_APACHE_HASH != \$NEW_APACHE_HASH" >> /var/log/killbot/install_debug.log || true
-fi
 
-if [ "\$CURRENT_NGINX_HASH" != "\$NEW_NGINX_HASH" ]; then
-    echo "Reloading nginx..."
-    if systemctl is-active --quiet nginx; then
-        kb_systemctl_retry reload nginx || exit 1
+    if systemctl is-active --quiet "\$service"; then
+        if [ "\$previous_hash" = "\$new_hash" ] && [ "\$applied_hash" = "\$new_hash" ]; then
+            return 0
+        fi
+        action=reload
     else
-        kb_systemctl_retry start nginx || exit 1
+        action=start
     fi
-    echo "\$(date '+%F %T') install.sh reloaded nginx: \$CURRENT_NGINX_HASH != \$NEW_NGINX_HASH" >> /var/log/killbot/install_debug.log || true
-fi
+
+    kb_systemctl_retry "\$action" "\$service" || return 1
+    staged_state=\$(mktemp "\${state_file}.XXXXXXXX") || return 1
+    if ! printf '%s
+' "\$new_hash" > "\$staged_state" ||
+        ! mv -fT -- "\$staged_state" "\$state_file"; then
+        rm -f -- "\$staged_state"
+        return 1
+    fi
+    echo "\$(date '+%F %T') install.sh applied \$service (\$action) domain=\$domain_without_www hash=\$new_hash" >> /var/log/killbot/install_debug.log || true
+}
+
+kb_apply_service_config apache2 "\$CURRENT_APACHE_HASH" "\$NEW_APACHE_HASH" || exit 1
+kb_apply_service_config nginx "\$CURRENT_NGINX_HASH" "\$NEW_NGINX_HASH" || exit 1
 
 if [ "\$backend_ip" != "localhost" ]; then
     POSTROUTING_FILE="/opt/killbot/postrouting.txt"
