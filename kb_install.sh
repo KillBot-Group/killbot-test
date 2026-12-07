@@ -5348,9 +5348,10 @@ kb_install_valid_cdn() {
 
 kb_install_valid_path_item() {
     local p="\$1"
+    local max_length="\${2:-256}"
     local path q
     [ -z "\$p" ] && return 1
-    [ "\${#p}" -gt 256 ] && return 1
+    [ "\${#p}" -gt "\$max_length" ] && return 1
     case "\$p" in
         //*|*/../*|*/..|../*|..) return 1 ;;
     esac
@@ -5373,9 +5374,11 @@ kb_install_valid_path_item() {
 kb_install_valid_csv() {
     local list="\$1"
     local kind="\$2"
+    local max_list_length="\${3:-8192}"
+    local max_path_length="\${4:-256}"
     local item
     [ -z "\$list" ] && return 0
-    [ "\${#list}" -gt 8192 ] && return 1
+    [ "\${#list}" -gt "\$max_list_length" ] && return 1
     case "\$list" in
         ,*|*,|*,,*) return 1 ;;
     esac
@@ -5392,7 +5395,7 @@ kb_install_valid_csv() {
                 [[ "\$item" =~ ^[A-Za-z0-9._-]+\$ ]] || return 1
                 ;;
             path)
-                kb_install_valid_path_item "\$item" || return 1
+                kb_install_valid_path_item "\$item" "\$max_path_length" || return 1
                 ;;
             *)
                 return 1
@@ -5559,7 +5562,8 @@ if ! kb_install_valid_csv "\$wlua" ua; then
     echo "Invalid -wlua value." >&2
     exit 1
 fi
-if ! kb_install_valid_csv "\$wlpath" path; then
+# Match the byte limits in the website's exclusion-path form.
+if ! LC_ALL=C kb_install_valid_csv "\$wlpath" path 65536 512; then
     echo "Invalid -wlpath value." >&2
     exit 1
 fi
