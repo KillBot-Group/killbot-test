@@ -5596,12 +5596,11 @@ chmod 775 "/opt/killbot/settings/\${domain_without_www}"
 FILE1="/etc/apache2/sites-enabled/\$domain_without_www-killbot.conf"
 FILE2="/etc/apache2/sites-enabled/\$domain_without_www.conf"
 FILE3="/etc/nginx/sites-enabled/\$domain_without_www.conf"
-FILE4="/opt/killbot/lua/\$domain_without_www.lua"
 APPLIED_CONFIG_DIR="/run/killbot/applied-config"
 install -d -o root -g root -m 0755 "\$APPLIED_CONFIG_DIR" || exit 1
 
 get_apache_hash() {
-    { md5sum "\$FILE1" "\$FILE2" "\$FILE4" 2>/dev/null || true; } | md5sum | awk '{print \$1}'
+    { md5sum "\$FILE1" "\$FILE2" 2>/dev/null || true; } | md5sum | awk '{print \$1}'
 }
 
 get_nginx_hash() {
