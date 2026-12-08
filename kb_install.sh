@@ -1844,7 +1844,7 @@ listen.owner = www-data
 listen.group = www-data
 listen.mode = 0660
 pm = ondemand
-pm.max_children = 4
+pm.max_children = 20
 pm.process_idle_timeout = 10s
 clear_env = no
 env[PATH] = /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -8017,23 +8017,9 @@ if (isset(\$log_download_kinds[\$type])) {
     exit;
 }
 
-\$command = "";
+\$output = array();
 if (\$type == "install") {
     \$command = "sudo /opt/killbot/install.sh";
-}
-if (\$type == "ensite") \$command = "sudo /etc/init.d/kb ensite " . escapeshellarg((string) \$domain);
-if (\$type == "ensitep") \$command = "sudo /etc/init.d/kb ensite " . escapeshellarg((string) \$domain) . " p";
-if (\$type == "dissite") \$command = "sudo /etc/init.d/kb dissite " . escapeshellarg((string) \$domain);
-if (\$type == "a2dissite") \$command = "sudo /etc/init.d/kb a2dissite " . escapeshellarg((string) \$domain);
-if (\$type == "cert_del") \$command = "sudo /etc/init.d/kb cert_del " . escapeshellarg((string) \$domain);
-if (\$type == "remove") \$command = "sudo /etc/init.d/kb remove " . escapeshellarg((string) \$domain);
-
-if (!\$command) {
-    echo "no command"; 
-    exit;
-}
-
-if (\$type == "install"){
     if (\$domain) \$command .= " -d " . escapeshellarg(\$domain);
     if (\$cdn_domain) \$command .= " -cdn " . escapeshellarg(\$cdn_domain);
     if (\$cdn_paths) \$command .= " -cdnp " . escapeshellarg(\$cdn_paths);
@@ -8051,122 +8037,129 @@ if (\$type == "install"){
     if (\$https)      \$command .= " -https " . escapeshellarg(\$https);
     \$command .= " -le " . escapeshellarg((string) \$le);
     \$command .= " -www " . escapeshellarg((string) \$www);
-}
 
-\$command .= " 2>&1";
-
-\$output = array();
-exec(\$command,\$output,\$return_var);
-
-if (\$type == "install") {
-
-// install.sh has already given these directories to www-data.
-\$settings_dir = "/opt/killbot/settings/{\$domain_no_www}";
-if (!is_dir(\$settings_dir)) {
-    mkdir(\$settings_dir, 0755, true);
-}
-
-\$urls_ip_file = \$settings_dir . "/official_allowed_ip_urls.txt";
-
-// Handle saving official_bots_urls
-if (\$domain && !empty(\$official_bots_urls)) {
-    
-    // Split URLs by comma and save each on its own line
-    \$urls = array_map('trim', explode(',', \$official_bots_urls));
-    
-    // Filter empty lines
-    \$urls = array_filter(\$urls, function(\$url) {
-        return !empty(\$url);
-    });
-    
-    // Save to the file (overwrite)
-    \$content = implode("\n", \$urls);
-    if (file_put_contents(\$urls_ip_file, \$content) !== false) {
-        echo "OK: URLs saved to " . \$urls_ip_file . "\n";
-        echo "Saved " . count(\$urls) . " URLs:\n";
-       // print_r(\$urls);
-
-        // Run in the background — PHP does not wait
-        \$log_file = '/var/log/killbot/official_allowed_ips_' . preg_replace('/[^a-zA-Z0-9._-]/', '_', \$domain_no_www) . '.log';
-        \$cmd = sprintf(
-            'nohup /opt/killbot/official_allowed_ips.sh %s >> %s 2>&1 </dev/null &',
-            escapeshellarg(\$domain_no_www),
-            escapeshellarg(\$log_file)
-        );
-        exec(\$cmd);
-        echo "OK: parsing started in background (log: {\$log_file})\n";
-
-    } else {
-        echo "ERROR: Failed to save URLs to " . \$urls_ip_file . "\n";
+    \$settings_dir = "/opt/killbot/settings/{\$domain_no_www}";
+    if (!is_dir(\$settings_dir)) {
+        mkdir(\$settings_dir, 0755, true);
     }
-}
 
-if (empty(\$official_bots_urls)){
-    if (file_exists(\$urls_ip_file)) {
-        if (unlink(\$urls_ip_file)) {
-            echo "File deleted successfully: \$urls_ip_file";
+    \$urls_ip_file = \$settings_dir . "/official_allowed_ip_urls.txt";
+
+    // Handle saving official_bots_urls
+    if (\$domain && !empty(\$official_bots_urls)) {
+
+        // Split URLs by comma and save each on its own line
+        \$urls = array_map('trim', explode(',', \$official_bots_urls));
+
+        // Filter empty lines
+        \$urls = array_filter(\$urls, function(\$url) {
+            return !empty(\$url);
+        });
+
+        // Save to the file (overwrite)
+        \$content = implode("\n", \$urls);
+        if (file_put_contents(\$urls_ip_file, \$content) !== false) {
+            echo "OK: URLs saved to " . \$urls_ip_file . "\n";
+            echo "Saved " . count(\$urls) . " URLs:\n";
+           // print_r(\$urls);
+
+            // Run in the background — PHP does not wait
+            \$log_file = '/var/log/killbot/official_allowed_ips_' . preg_replace('/[^a-zA-Z0-9._-]/', '_', \$domain_no_www) . '.log';
+            \$cmd = sprintf(
+                'nohup /opt/killbot/official_allowed_ips.sh %s >> %s 2>&1 </dev/null &',
+                escapeshellarg(\$domain_no_www),
+                escapeshellarg(\$log_file)
+            );
+            exec(\$cmd);
+            echo "OK: parsing started in background (log: {\$log_file})\n";
+
         } else {
-            echo "Failed to delete file: \$urls_ip_file";
+            echo "ERROR: Failed to save URLs to " . \$urls_ip_file . "\n";
         }
     }
-}
 
-// Path to the file that lists forbidden URL paths (if a regulator requires blocking them)
-\$disallowed_paths_file = \$settings_dir . "/disallowed_paths.txt";
-
-if (\$domain && !empty(\$disallowed_paths)) {
-    
-    // Split paths by comma and save each on its own line
-    \$paths = array_map('trim', explode(',', \$disallowed_paths));
-    
-    // Filter empty lines
-    \$paths = array_filter(\$paths, function(\$path) {
-        return !empty(\$path);
-    });
-    
-    // Save to the file (overwrite)
-    \$content = implode("\n", \$paths);
-    if (file_put_contents(\$disallowed_paths_file, \$content) !== false) {
-        echo "OK: URLs saved to " . \$disallowed_paths_file . "\n";
-        echo "Saved " . count(\$paths) . " paths:\n";
-       // print_r(\$paths);       
-
-    } else {
-        echo "ERROR: Failed to save URLs to " . \$disallowed_paths_file . "\n";
-    }
-}
-
-if (empty(\$disallowed_paths)){
-    if (file_exists(\$disallowed_paths_file)) {
-        if (unlink(\$disallowed_paths_file)) {
-            echo "File deleted successfully: \$disallowed_paths_file";
-        } else {
-            echo "Failed to delete file: \$disallowed_paths_filee";
+    if (empty(\$official_bots_urls)){
+        if (file_exists(\$urls_ip_file)) {
+            if (unlink(\$urls_ip_file)) {
+                echo "File deleted successfully: \$urls_ip_file";
+            } else {
+                echo "Failed to delete file: \$urls_ip_file";
+            }
         }
     }
-}
 
-\$dns_bots_allowed_file = \$settings_dir . "/dns_bots_allowed.txt";
+    // Path to the file that lists forbidden URL paths (if a regulator requires blocking them)
+    \$disallowed_paths_file = \$settings_dir . "/disallowed_paths.txt";
 
-if (\$domain && !empty(\$dns_bots_allowed)) {
-    
-    if (file_put_contents(\$dns_bots_allowed_file, \$dns_bots_allowed) !== false) {
-        echo "OK: URLs saved to " . \$dns_bots_allowed_file . "\n";
-    } else {
-        echo "ERROR: Failed to save URLs to " . \$dns_bots_allowed_file . "\n";
-    }
-}
+    if (\$domain && !empty(\$disallowed_paths)) {
 
-if (empty(\$dns_bots_allowed)){
-    if (file_exists(\$dns_bots_allowed_file)) {
-        if (unlink(\$dns_bots_allowed_file)) {
-            echo "File deleted successfully: \$dns_bots_allowed_file";
+        // Split paths by comma and save each on its own line
+        \$paths = array_map('trim', explode(',', \$disallowed_paths));
+
+        // Filter empty lines
+        \$paths = array_filter(\$paths, function(\$path) {
+            return !empty(\$path);
+        });
+
+        // Save to the file (overwrite)
+        \$content = implode("\n", \$paths);
+        if (file_put_contents(\$disallowed_paths_file, \$content) !== false) {
+            echo "OK: URLs saved to " . \$disallowed_paths_file . "\n";
+            echo "Saved " . count(\$paths) . " paths:\n";
+           // print_r(\$paths);
+
         } else {
-            echo "Failed to delete file: \$dns_bots_allowed_filee";
+            echo "ERROR: Failed to save URLs to " . \$disallowed_paths_file . "\n";
         }
     }
-}
 
+    if (empty(\$disallowed_paths)){
+        if (file_exists(\$disallowed_paths_file)) {
+            if (unlink(\$disallowed_paths_file)) {
+                echo "File deleted successfully: \$disallowed_paths_file";
+            } else {
+                echo "Failed to delete file: \$disallowed_paths_filee";
+            }
+        }
+    }
+
+    \$dns_bots_allowed_file = \$settings_dir . "/dns_bots_allowed.txt";
+
+    if (\$domain && !empty(\$dns_bots_allowed)) {
+
+        if (file_put_contents(\$dns_bots_allowed_file, \$dns_bots_allowed) !== false) {
+            echo "OK: URLs saved to " . \$dns_bots_allowed_file . "\n";
+        } else {
+            echo "ERROR: Failed to save URLs to " . \$dns_bots_allowed_file . "\n";
+        }
+    }
+
+    if (empty(\$dns_bots_allowed)){
+        if (file_exists(\$dns_bots_allowed_file)) {
+            if (unlink(\$dns_bots_allowed_file)) {
+                echo "File deleted successfully: \$dns_bots_allowed_file";
+            } else {
+                echo "Failed to delete file: \$dns_bots_allowed_filee";
+            }
+        }
+    }
+
+    exec(\$command . " 2>&1", \$output, \$return_var);
+} else {
+    \$command = "";
+    if (\$type == "ensite") \$command = "sudo /etc/init.d/kb ensite " . escapeshellarg((string) \$domain);
+    if (\$type == "ensitep") \$command = "sudo /etc/init.d/kb ensite " . escapeshellarg((string) \$domain) . " p";
+    if (\$type == "dissite") \$command = "sudo /etc/init.d/kb dissite " . escapeshellarg((string) \$domain);
+    if (\$type == "a2dissite") \$command = "sudo /etc/init.d/kb a2dissite " . escapeshellarg((string) \$domain);
+    if (\$type == "cert_del") \$command = "sudo /etc/init.d/kb cert_del " . escapeshellarg((string) \$domain);
+    if (\$type == "remove") \$command = "sudo /etc/init.d/kb remove " . escapeshellarg((string) \$domain);
+
+    if (!\$command) {
+        echo "no command";
+        exit;
+    }
+
+    exec(\$command . " 2>&1", \$output, \$return_var);
 }
 
 print_r(\$output);
