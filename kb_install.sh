@@ -5775,9 +5775,25 @@ resolved_ips=\$(dig @"\$DNSServer" +short "\$domain" A)
 
 #echo "Public server IP: \$SERVER_IP"
 
-certPath="/etc/letsencrypt/live/\$domain_without_www/fullchain.pem"
+local_cert_dir="/etc/letsencrypt/live/\$domain_without_www"
+custom_cert_dir="/opt/killbot/ssl/\$domain_without_www"
+custom_cert_enabled="1"
+if [[ -f "\$custom_cert_dir/enabled" ]]; then
+    custom_cert_enabled=\$(cat "\$custom_cert_dir/enabled" 2>/dev/null || echo "1")
+fi
 
-if [[ "\$le" -ne 0 && ! -f "/opt/killbot/ssl/\$domain_without_www/fullchain.pem" ]]; then
+use_custom_cert=0
+if [[ "\$custom_cert_enabled" != "0" && -s "\$custom_cert_dir/fullchain.pem" && -s "\$custom_cert_dir/privkey.pem" ]]; then
+    use_custom_cert=1
+fi
+
+need_le_cert=0
+if [[ "\$le" -ne 0 && "\$use_custom_cert" -eq 0 ]] && \
+   [[ ! -s "\$local_cert_dir/fullchain.pem" || ! -s "\$local_cert_dir/privkey.pem" ]]; then
+    need_le_cert=1
+fi
+
+if [[ "\$need_le_cert" -eq 1 ]]; then
     # Check that SERVER_IP is present in at least one IP list
     if ! echo "\$resolved_ips" | grep -Fxq "\$SERVER_IP" && \
        ! echo "\$ip_without_www_list" | grep -Fxq "\$SERVER_IP" && \
@@ -5826,7 +5842,7 @@ fi
 SSLCertificateFile="/etc/letsencrypt/live/\$domain_without_www/fullchain.pem"
 SSLCertificateKeyFile="/etc/letsencrypt/live/\$domain_without_www/privkey.pem"
 
-if [[ ! -f "\$certPath" && "\$le" -ne 0 && ! -f "/opt/killbot/ssl/\$domain_without_www/fullchain.pem" ]]; then
+if [[ "\$need_le_cert" -eq 1 ]]; then
 
    echo "Obtaining letsencrypt certificate...."
 
@@ -5983,21 +5999,10 @@ if [[ "\$le" -eq 0 ]]; then
     SSLCertificateKeyFile="/etc/apache2/ssl/\$domain_without_www-selfsigned.key"
 fi
 
-# Check is sert is on: (enabled != 0)
-enabled_file="/opt/killbot/ssl/\$domain_without_www/enabled"
-enabled_value="1"
-if [[ -f "\$enabled_file" ]]; then
-    enabled_value=\$(cat "\$enabled_file" 2>/dev/null || echo "1")
-fi
-if [[ "\$enabled_value" != "0" ]]; then
-    if [[ -f "/opt/killbot/ssl/\$domain_without_www/privkey.pem" ]]; then
-      SSLCertificateFile="/opt/killbot/ssl/\$domain_without_www/fullchain.pem"
-      SSLCertificateKeyFile="/opt/killbot/ssl/\$domain_without_www/privkey.pem"
-      echo "Custom SSL certificate is used!"
-
-        # Delete the Let's Encrypt certificate without a prompt
-        certbot delete --cert-name "\$domain_without_www" --non-interactive
-    fi
+if [[ "\$use_custom_cert" -eq 1 ]]; then
+    SSLCertificateFile="\$custom_cert_dir/fullchain.pem"
+    SSLCertificateKeyFile="\$custom_cert_dir/privkey.pem"
+    echo "Custom SSL certificate is used!"
 fi
 
 
