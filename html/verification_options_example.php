@@ -83,6 +83,28 @@ if (!empty($kb_page_host) && ($kb_page_host === 'domain.ru' || substr($kb_page_h
 //     $kb_page_image = '/preview.jpg';
 // }
 
+// JavaScript body of kbBeforeFinish(isBot, kbRes). Use trusted local code only.
+$kb_before_finish_js = <<<'JS'
+    if (isBot === true) {
+        // Add JavaScript for a bot visit.
+    } else if (isBot === false) {
+        // Add JavaScript for a human visit.
+    }
+    if (kbRes !== null) {
+        // KillBot result data, received once per 24 hours.
+    }
+JS;
+// To customize one domain, uncomment this example and replace example.com:
+/*
+if ($kb_page_host === 'example.com') {
+    $kb_before_finish_js = <<<'JS'
+    if (isBot === false) {
+        // Add JavaScript for a human visit on example.com.
+    }
+JS;
+}
+*/
+
 // Persist kbUserID, kbRes, kbLoaded, kbT cookies. Set false to skip them.
 $kb_save_result_cookies = true;
 

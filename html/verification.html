@@ -1062,15 +1062,7 @@ function kbGetDataPrivacyText() {
 }
 
 function kbBeforeFinish(isBot,kbRes=null){
-    if (isBot===true){
-       //Plase your JS in bot case
-    }else if (isBot===false){
-       //Plase your JS in user case
-    }
-    if (kbRes!==null){
-        //kbRes - data was recived from KillBot
-        //Called ones per 24 hours
-    }
+<?php echo ($kb_before_finish_js ?? '') . "\n"; ?>
 }
 
 function kbResolveServerUrl(entry) {
