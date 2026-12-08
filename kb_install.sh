@@ -6003,6 +6003,11 @@ if [[ "\$use_custom_cert" -eq 1 ]]; then
     SSLCertificateFile="\$custom_cert_dir/fullchain.pem"
     SSLCertificateKeyFile="\$custom_cert_dir/privkey.pem"
     echo "Custom SSL certificate is used!"
+    if [[ -f "\$local_cert_dir/fullchain.pem" || -f "\$local_cert_dir/privkey.pem" ]]; then
+        if ! certbot delete --cert-name "\$domain_without_www" --non-interactive >/dev/null 2>&1; then
+            echo "Warning: Could not remove the old Let's Encrypt certificate for \$domain_without_www. Cleanup will be retried on the next save."
+        fi
+    fi
 fi
 
 
