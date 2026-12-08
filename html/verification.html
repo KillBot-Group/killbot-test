@@ -797,6 +797,11 @@ ob_start();
             document.getElementById("pageTitle").textContent = title;        
         }
     </script>
+<?php if (isset($kb_head_js) && is_string($kb_head_js) && trim($kb_head_js) !== ''): ?>
+    <script>
+<?php echo $kb_head_js . "\n"; ?>
+    </script>
+<?php endif; ?>
 </head>
 <body>
     <?=get_hidden_links()?>

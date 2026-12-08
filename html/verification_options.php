@@ -80,6 +80,19 @@ if (!empty($kb_page_host) && ($kb_page_host === 'domain.ru' || substr($kb_page_h
 //     $kb_page_image = '/preview.jpg';
 // }
 
+// JavaScript inside a <script> in the verification page head. Use trusted local code only.
+// Keep the default empty to load the script only on the domains you configure.
+$kb_head_js = '';
+// To customize one domain, uncomment this example and replace example.com:
+/*
+if ($kb_page_host === 'example.com') {
+    $kb_head_js = <<<'JS'
+window._tmr = window._tmr || [];
+// Paste the pixel's JavaScript here, without the surrounding script tags.
+JS;
+}
+*/
+
 // JavaScript body of kbBeforeFinish(isBot, kbRes). Use trusted local code only.
 $kb_before_finish_js = <<<'JS'
     if (isBot === true) {
