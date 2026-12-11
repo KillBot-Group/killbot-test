@@ -5104,6 +5104,20 @@ stop() {
     return 0
 }
 
+kb_log_site_action() {
+    printf '%s kb pid=%s action=%s domain=%s %s\n' \
+        "\$(date '+%F %T')" "\$\$" "\$1" "\$2" "\$3" \
+        >> /var/log/killbot/install_debug.log || true
+}
+
+kb_run_site_action() (
+    local action="\$1" domain="\$2" handler="\$3" rc
+    shift 3
+    kb_log_site_action "\$action" "\$domain" start
+    trap 'rc=\$?; kb_log_site_action "\$action" "\$domain" "exit_code=\$rc"' EXIT
+    "\$handler" "\$domain" "\$@"
+)
+
 # Command handling
 case "\$1" in
     reload)
@@ -5118,23 +5132,23 @@ case "\$1" in
         fi
         kb_require_domain "\$2"
         kb_require_ensite_opt "\$3"
-        ensite "\$2" "\$3"
+        kb_run_site_action ensite "\$2" ensite "\$3"
         ;;
     dissite)
         kb_require_one_domain "\$@"
-        dissite "\$2"
+        kb_run_site_action dissite "\$2" dissite
         ;;
     cert_del)
         kb_require_one_domain "\$@"
-        cert_del "\$2"
+        kb_run_site_action cert_del "\$2" cert_del
         ;;
     a2dissite)
         kb_require_one_domain "\$@"
-        a2dissite_domain "\$2"
+        kb_run_site_action a2dissite "\$2" a2dissite_domain
         ;;
     remove)
         kb_require_one_domain "\$@"
-        remove_domain "\$2"
+        kb_run_site_action remove "\$2" remove_domain
         ;;
     status|check)
         kb_require_no_args "\$@"
