@@ -4501,11 +4501,21 @@ nginx_enabled_sites_hash() (
         LC_ALL=C sort | sha256sum
 )
 
+kb_reload_site_service() {
+    local service_name="\$1"
+    if service "\$service_name" reload; then
+        printf -v "\${service_name}_reload" '%s' reloaded
+    else
+        printf -v "\${service_name}_reload" '%s' failed
+        return 1
+    fi
+}
+
 reload_nginx_if_sites_changed() {
     local after
     after=\$(nginx_enabled_sites_hash) || return 1
     if [ "\$1" != "\$after" ]; then
-        nginx -t && service nginx reload
+        nginx -t && kb_reload_site_service nginx
     fi
 }
 
@@ -4525,7 +4535,13 @@ cert_del() {
 
     check_apache_config
 
-    "\$KILLBOT_CERT_DELETE_SCRIPT" "\$domain" || exit 1
+    "\$KILLBOT_CERT_DELETE_SCRIPT" "\$domain" do_not_reload || exit 1
+    if apache2ctl configtest; then
+        kb_reload_site_service apache2 || true
+    fi
+    if command -v nginx >/dev/null 2>&1; then
+        kb_reload_site_service nginx || return 1
+    fi
     echo "Certificate deleted for domain \$domain."
 }
 
@@ -4664,7 +4680,7 @@ a2dissite_domain() {
     disable_domain_sites "\$domain"
 
     # Reload Apache
-    service apache2 reload || return 1
+    kb_reload_site_service apache2 || return 1
     reload_nginx_if_sites_changed "\$nginx_before" || return 1
     echo "Apache and nginx disabled for domain \$domain (both \$standard_conf and \$killbot_conf). Apache reloaded."
 }
@@ -4700,7 +4716,7 @@ ensite() {
     apache2ctl configtest || return 1
 
     # Restart Apache to apply changes
-    service apache2 reload || return 1
+    kb_reload_site_service apache2 || return 1
     reload_nginx_if_sites_changed "\$nginx_before" || return 1
     
 }
@@ -4730,7 +4746,7 @@ dissite() {
     apache2ctl configtest || return 1
 
     # Restart Apache to apply changes
-    service apache2 reload || return 1
+    kb_reload_site_service apache2 || return 1
     reload_nginx_if_sites_changed "\$nginx_before" || return 1
     echo "Killbot screen for domain \$domain has been disabled."
 }
@@ -4806,7 +4822,7 @@ remove_domain() {
     fi
 
     if apache2ctl configtest >/dev/null 2>&1; then
-        service apache2 reload
+        kb_reload_site_service apache2
     fi
 
     reload_nginx_if_sites_changed "\$nginx_before" || return 1
@@ -5112,9 +5128,10 @@ kb_log_site_action() {
 
 kb_run_site_action() (
     local action="\$1" domain="\$2" handler="\$3" rc
+    local apache2_reload=skipped nginx_reload=skipped
     shift 3
     kb_log_site_action "\$action" "\$domain" start
-    trap 'rc=\$?; kb_log_site_action "\$action" "\$domain" "exit_code=\$rc"' EXIT
+    trap 'rc=\$?; kb_log_site_action "\$action" "\$domain" "exit_code=\$rc apache2=\$apache2_reload nginx=\$nginx_reload"' EXIT
     "\$handler" "\$domain" "\$@"
 )
 
