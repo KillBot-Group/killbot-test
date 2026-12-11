@@ -4494,6 +4494,21 @@ check_apache_config() {
     fi
 }
 
+# Site commands only enable, disable or remove nginx vhost entries.
+nginx_enabled_sites_hash() (
+    set -o pipefail
+    find /etc/nginx/sites-enabled -maxdepth 1 -mindepth 1 -printf '%f\t%y\t%l\n' |
+        LC_ALL=C sort | sha256sum
+)
+
+reload_nginx_if_sites_changed() {
+    local after
+    after=\$(nginx_enabled_sites_hash) || return 1
+    if [ "\$1" != "\$after" ]; then
+        nginx -t && service nginx reload
+    fi
+}
+
 # Function to delete killbot certificate
 cert_del() {
     local domain=\$1
@@ -4638,23 +4653,27 @@ disable_domain_sites() {
 # kb a2dissite {domain.ru}
 a2dissite_domain() {
     local domain=\$1
+    local nginx_before
+    nginx_before=\$(nginx_enabled_sites_hash) || return 1
     local standard_conf="\$domain.conf"
     local killbot_conf="\$domain-killbot.conf"
 
     # check syntax first
-    check_apache_config
+    apache2ctl configtest || return 1
 
     disable_domain_sites "\$domain"
 
     # Reload Apache
-    service apache2 reload
-    service nginx reload
+    service apache2 reload || return 1
+    reload_nginx_if_sites_changed "\$nginx_before" || return 1
     echo "Apache and nginx disabled for domain \$domain (both \$standard_conf and \$killbot_conf). Apache reloaded."
 }
 
 # Function to enable killbot screen configuration
 ensite() {
     local domain=\$1
+    local nginx_before
+    nginx_before=\$(nginx_enabled_sites_hash) || return 1
     local opt=\$2
     local killbot_conf="\$domain-killbot.conf"
     local standard_conf="\$domain.conf"    
@@ -4678,17 +4697,19 @@ ensite() {
     # Enable the killbot screen configuration
     echo "Killbot verification page for domain \$domain has been enabled."
     
-    check_apache_config
+    apache2ctl configtest || return 1
 
     # Restart Apache to apply changes
-    service apache2 reload
-    service nginx reload
+    service apache2 reload || return 1
+    reload_nginx_if_sites_changed "\$nginx_before" || return 1
     
 }
 
 # Function to disable killbot screen configuration
 dissite() {
     local domain=\$1
+    local nginx_before
+    nginx_before=\$(nginx_enabled_sites_hash) || return 1
     local killbot_conf="\$domain-killbot.conf"
     local standard_conf="\$domain.conf"
     
@@ -4706,11 +4727,11 @@ dissite() {
 
     disable_reverse_proxy_nginx "\$domain"
 
-    check_apache_config
+    apache2ctl configtest || return 1
 
     # Restart Apache to apply changes
-    service apache2 reload
-    service nginx reload
+    service apache2 reload || return 1
+    reload_nginx_if_sites_changed "\$nginx_before" || return 1
     echo "Killbot screen for domain \$domain has been disabled."
 }
 
@@ -4741,6 +4762,8 @@ install() {
 # kb remove {domain.ru} — fully remove the domain
 remove_domain() {
     local domain=\$1
+    local nginx_before
+    nginx_before=\$(nginx_enabled_sites_hash) || return 1
 
     if [ -z "\$domain" ]; then
         echo "Usage: \$0 remove domain"
@@ -4786,9 +4809,7 @@ remove_domain() {
         service apache2 reload
     fi
 
-    if command -v nginx >/dev/null 2>&1 && nginx -t >/dev/null 2>&1; then
-        service nginx reload
-    fi
+    reload_nginx_if_sites_changed "\$nginx_before" || return 1
 
     echo "Domain \$domain removed."
 }
