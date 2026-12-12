@@ -8,8 +8,6 @@
 #
 # /opt/killbot/killbot_revers                        — shared Killbot backends (created by kb_install.sh)
 # /opt/killbot/settings/SITE/killbot_revers          — rebuilt on every run: r1.SITE:backend, r2.SITE:backend, …
-# Nginx reverse proxy — only with a wildcard in /opt/killbot/ssl/SITE_DOMAIN/ (fullchain.pem + privkey.pem).
-# Nginx configs: /etc/nginx/sites-available/000-{proxy_fqdn}.conf (000- prefix — loaded before *.SITE)
 #
 set -euo pipefail
 
@@ -51,12 +49,9 @@ unset _dns_hint
 
 # Check proxy A records only via a public resolver (Google DNS by default)
 DNSServer="${DNSServer:-8.8.8.8}"
-NGINX_SITES_AVAILABLE="${NGINX_SITES_AVAILABLE:-/etc/nginx/sites-available}"
-NGINX_SITES_ENABLED="${NGINX_SITES_ENABLED:-/etc/nginx/sites-enabled}"
-REVERSE_PROXY_CONF_PREFIX="${REVERSE_PROXY_CONF_PREFIX:-000-}"
 GLOBAL_BACKENDS_FILE="${GLOBAL_BACKENDS_FILE:-/opt/killbot/killbot_revers}"
 SETTINGS_BASE="${SETTINGS_BASE:-/opt/killbot/settings}"
-PROXY_LABEL_PREFIX="${PROXY_LABEL_PREFIX:-r}"
+PROXY_LABEL_PREFIX=r
 AUTO_YES=0
 
 usage() {
@@ -103,8 +98,8 @@ fi
 SITE_DIR="${SETTINGS_BASE}/${SITE_DOMAIN}"
 SITE_REVERS="${SITE_DIR}/killbot_revers"
 SSL_KILLBOT_DIR="/opt/killbot/ssl/${SITE_DOMAIN}"
-SSL_CERT="${SSL_KILLBOT_DIR}/fullchain.pem"
-SSL_KEY="${SSL_KILLBOT_DIR}/privkey.pem"
+SSL_CERT="${KB_REVERSE_PROXY_CERT:-${SSL_KILLBOT_DIR}/fullchain.pem}"
+SSL_KEY="${KB_REVERSE_PROXY_KEY:-${SSL_KILLBOT_DIR}/privkey.pem}"
 
 if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
     echo "Run as root: sudo $0 SITE_DOMAIN"
@@ -149,47 +144,6 @@ fail_wildcard_cert_required() {
     fi
 }
 
-remove_reverse_proxy_nginx_configs() {
-    local quiet="${1:-0}"
-    local skip_reload="${2:-0}"
-    [[ ${#SITE_PROXIES[@]} -gt 0 ]] || return 0
-
-    local proxy conf_name conf_path removed=0
-
-    for proxy in "${SITE_PROXIES[@]}"; do
-        [[ -n "$proxy" ]] || continue
-        conf_name="${REVERSE_PROXY_CONF_PREFIX}${proxy}.conf"
-        conf_path="${NGINX_SITES_AVAILABLE}/${conf_name}"
-
-        if [[ -f "${conf_path}" ]]; then
-            rm -f "${conf_path}"
-            [[ "$quiet" == "1" ]] || echo "Removed nginx config: ${conf_path}"
-            removed=1
-        fi
-        if [[ -f "${NGINX_SITES_ENABLED}/${conf_name}" || -L "${NGINX_SITES_ENABLED}/${conf_name}" ]]; then
-            rm -f "${NGINX_SITES_ENABLED}/${conf_name}"
-            [[ "$quiet" == "1" ]] || echo "Removed nginx enabled: ${NGINX_SITES_ENABLED}/${conf_name}"
-            removed=1
-        fi
-        # leftover configs without the 000- prefix
-        if [[ -f "${NGINX_SITES_AVAILABLE}/${proxy}.conf" ]]; then
-            rm -f "${NGINX_SITES_AVAILABLE}/${proxy}.conf"
-            removed=1
-        fi
-        if [[ -f "${NGINX_SITES_ENABLED}/${proxy}.conf" || -L "${NGINX_SITES_ENABLED}/${proxy}.conf" ]]; then
-            rm -f "${NGINX_SITES_ENABLED}/${proxy}.conf"
-            removed=1
-        fi
-    done
-
-    if [[ "$removed" -eq 1 ]]; then
-        NGINX_CHANGED=1
-        if [[ "$skip_reload" != "1" ]] && command -v nginx >/dev/null 2>&1; then
-            reload_nginx
-        fi
-    fi
-}
-
 ensure_killbot_wildcard_ssl_or_abort() {
     local reason=""
 
@@ -198,7 +152,6 @@ ensure_killbot_wildcard_ssl_or_abort() {
     fi
 
     reason="$(killbot_ssl_fail_reason)"
-    remove_reverse_proxy_nginx_configs
     remove_site_checked_file
     fail_wildcard_cert_required "$reason"
     exit 1
@@ -315,30 +268,15 @@ read_global_backends() {
         line="${line%%#*}"
         line="$(echo "$line" | tr -d '[:space:]')"
         [[ -z "$line" ]] && continue
-        if [[ "$line" == *:* ]]; then
-            host="$(strip_scheme "${line#*:}")"
-        else
-            host="$(strip_scheme "$line")"
-        fi
-        [[ -n "$host" ]] && GLOBAL_BACKENDS+=("$host")
+        case "$line" in
+            https://*|http://*) ;;
+            *:*) line="${line#*:}" ;;
+        esac
+        host="$(strip_scheme "$line")"
+        [[ "$host" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || continue
+        GLOBAL_BACKENDS+=("$host")
+        if [[ ${#GLOBAL_BACKENDS[@]} -ge 6 ]]; then break; fi
     done < "${GLOBAL_BACKENDS_FILE}"
-}
-
-read_site_proxies() {
-    SITE_PROXIES=()
-    local line proxy
-    [[ -s "${SITE_REVERS}" ]] || return 0
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        line="${line%%#*}"
-        line="$(echo "$line" | tr -d '[:space:]')"
-        [[ -z "$line" ]] && continue
-        if [[ "$line" == *:* ]]; then
-            proxy="$(strip_scheme "${line%%:*}")"
-        else
-            proxy="$(strip_scheme "$line")"
-        fi
-        [[ -n "$proxy" ]] && SITE_PROXIES+=("$proxy")
-    done < "${SITE_REVERS}"
 }
 
 proxy_is_current() {
@@ -347,42 +285,6 @@ proxy_is_current() {
         [[ "$proxy" == "$needle" ]] && return 0
     done
     return 1
-}
-
-# Drop nginx vhosts for this site that are no longer in the rebuilt map.
-remove_obsolete_site_nginx_configs() {
-    local conf_path conf_name proxy domain_re
-    local -a obsolete=()
-    local -a saved_proxies
-
-    domain_re="$(printf '%s' "$SITE_DOMAIN" | sed 's/[.[\*^$()+?{}|]/\\&/g')"
-
-    shopt -s nullglob
-    for conf_path in "${NGINX_SITES_AVAILABLE}/${REVERSE_PROXY_CONF_PREFIX}"*.conf "${NGINX_SITES_AVAILABLE}"/*.conf; do
-        [[ -f "$conf_path" ]] || continue
-        conf_name="$(basename "$conf_path" .conf)"
-        proxy="${conf_name#${REVERSE_PROXY_CONF_PREFIX}}"
-        if [[ "$proxy" =~ ^${PROXY_LABEL_PREFIX}[0-9]+\.${domain_re}$ ]]; then
-            if ! proxy_is_current "$proxy"; then
-                obsolete+=("$proxy")
-            fi
-        fi
-    done
-    shopt -u nullglob
-
-    for proxy in "${OLD_SITE_PROXIES[@]}"; do
-        [[ -n "$proxy" ]] || continue
-        if ! proxy_is_current "$proxy"; then
-            obsolete+=("$proxy")
-        fi
-    done
-
-    [[ ${#obsolete[@]} -gt 0 ]] || return 0
-
-    saved_proxies=("${SITE_PROXIES[@]}")
-    SITE_PROXIES=("${obsolete[@]}")
-    remove_reverse_proxy_nginx_configs 0 1
-    SITE_PROXIES=("${saved_proxies[@]}")
 }
 
 prune_site_checked_file() {
@@ -408,35 +310,6 @@ prune_site_checked_file() {
     else
         rm -f "$tmp"
     fi
-}
-
-write_site_revers_map() {
-    local -a backends=("${GLOBAL_BACKENDS[@]}")
-    local backend_host proxy_fqdn n=0
-
-    if [[ ${#backends[@]} -eq 0 ]]; then
-        echo "ERROR: empty ${GLOBAL_BACKENDS_FILE}"
-        exit 1
-    fi
-
-    mkdir -p "${SITE_DIR}"
-    : > "${SITE_REVERS}"
-    for backend_host in "${backends[@]}"; do
-        [[ -n "$backend_host" ]] || continue
-        n=$((n + 1))
-        proxy_fqdn="${PROXY_LABEL_PREFIX}${n}.${SITE_DOMAIN}"
-        echo "${proxy_fqdn}:${backend_host}" >> "${SITE_REVERS}"
-    done
-    chmod 644 "${SITE_REVERS}"
-}
-
-prepare_site_proxy_list() {
-    ensure_global_backends
-    read_global_backends
-    read_site_proxies
-    OLD_SITE_PROXIES=("${SITE_PROXIES[@]}")
-    write_site_revers_map
-    echo "Rebuilt ${SITE_REVERS} from ${GLOBAL_BACKENDS_FILE} (${#GLOBAL_BACKENDS[@]} backends)"
 }
 
 wait_for_enter() {
@@ -484,156 +357,42 @@ print_dns_instructions() {
     wait_for_enter
 }
 
-handle_proxies_dns_failure() {
-    local server_ip="$1"
-    local -a saved_proxies=("${SITE_PROXIES[@]}")
-
-    # Drop nginx only for names that fail DNS; keep working r1..rN in place.
-    if [[ ${#DNS_FAILED_PROXIES[@]} -gt 0 ]]; then
-        SITE_PROXIES=("${DNS_FAILED_PROXIES[@]}")
-        remove_reverse_proxy_nginx_configs 1
-        SITE_PROXIES=("${saved_proxies[@]}")
-    fi
-    if [[ ${#DNS_OK_PROXIES[@]} -eq 0 ]]; then
-        remove_site_checked_file
-    fi
-    print_dns_instructions "${server_ip}"
-    exit 0
-}
-
-parse_pair_line() {
-    local line="$1" proxy_var="$2" backend_var="$3"
-    local p b
-    line="${line%%#*}"
-    line="$(echo "$line" | tr -d '[:space:]')"
-    [[ -z "$line" || "$line" != *:* ]] && return 1
-    p="$(strip_scheme "${line%%:*}")"
-    b="$(strip_scheme "${line#*:}")"
-    [[ -z "$p" || -z "$b" ]] && return 1
-    printf -v "$proxy_var" '%s' "$p"
-    printf -v "$backend_var" '%s' "$b"
-}
-
-write_nginx_site() {
-    local proxy_fqdn="$1" backend_host="$2"
-    local conf_name="${REVERSE_PROXY_CONF_PREFIX}${proxy_fqdn}.conf"
-    local conf_path="${NGINX_SITES_AVAILABLE}/${conf_name}"
-    local enabled_path="${NGINX_SITES_ENABLED}/${conf_name}"
-    local legacy_path="${NGINX_SITES_AVAILABLE}/${proxy_fqdn}.conf"
-    local legacy_enabled="${NGINX_SITES_ENABLED}/${proxy_fqdn}.conf"
-    local tmp want_link=0
-
-    if [[ -f "${legacy_path}" ]]; then
-        rm -f "${legacy_path}"
-        NGINX_CHANGED=1
-    fi
-    if [[ -f "${legacy_enabled}" || -L "${legacy_enabled}" ]]; then
-        rm -f "${legacy_enabled}"
-        NGINX_CHANGED=1
-    fi
-
-    tmp="${conf_path}.tmp.$$"
-    cat > "${tmp}" <<EOF
-# ${proxy_fqdn} -> https://${backend_host}
-server {
-    listen 80;
-    server_name ${proxy_fqdn};
-    return 301 https://\$host\$request_uri;
-}
-server {
-    listen 443 ssl;
-    http2 on;
-    server_name ${proxy_fqdn};
-    ssl_certificate     ${SSL_CERT};
-    ssl_certificate_key ${SSL_KEY};
-    location / {
-        proxy_pass https://${backend_host};
-        proxy_ssl_server_name on;
-        proxy_ssl_name ${backend_host};
-        proxy_ssl_verify off;
-        proxy_set_header Host ${backend_host};
-        proxy_set_header X-Forwarded-Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
-    }
-}
-EOF
-    if [[ -f "${conf_path}" ]] && cmp -s "${tmp}" "${conf_path}"; then
-        rm -f "${tmp}"
-    else
-        mv -f "${tmp}" "${conf_path}"
-        echo "Updated ${conf_path}"
-        NGINX_CHANGED=1
-    fi
-
-    if [[ ! -L "${enabled_path}" ]]; then
-        want_link=1
-    elif [[ "$(readlink -f "${enabled_path}" 2>/dev/null || true)" != "$(readlink -f "${conf_path}" 2>/dev/null || true)" ]]; then
-        want_link=1
-    fi
-    if [[ "$want_link" -eq 1 ]]; then
-        ln -sf "${conf_path}" "${enabled_path}"
-        NGINX_CHANGED=1
-    fi
-}
-
-apply_nginx() {
-    local line proxy backend
-    command -v nginx >/dev/null 2>&1 || { echo "ERROR: nginx is required"; exit 1; }
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        parse_pair_line "$line" proxy backend || continue
-        write_nginx_site "$proxy" "$backend"
-    done < "${SITE_REVERS}"
-}
-
-reload_nginx() {
-    local nginx_check nginx_exit=0
-    nginx_check="$(nginx -t 2>&1)" || nginx_exit=$?
-    if [[ "$nginx_exit" -ne 0 ]] || ! echo "$nginx_check" | grep -qiE 'syntax is ok|test is successful'; then
-        echo "ERROR: nginx -t:"
-        echo "$nginx_check"
-        exit 1
-    fi
-    systemctl reload nginx 2>/dev/null || systemctl restart nginx
-}
-
 GLOBAL_BACKENDS=()
 SITE_PROXIES=()
-OLD_SITE_PROXIES=()
 DNS_OK_PROXIES=()
 DNS_FAILED_PROXIES=()
-NGINX_CHANGED=0
-
-SERVER_IP="$(get_server_public_ip)"
-[[ -n "$SERVER_IP" ]] || { echo "ERROR: failed to detect the server IP"; exit 1; }
-
-mkdir -p "${SETTINGS_BASE}" "${NGINX_SITES_AVAILABLE}" "${NGINX_SITES_ENABLED}"
-
-prepare_site_proxy_list
 
 ensure_global_backends
 read_global_backends
-read_site_proxies
-remove_obsolete_site_nginx_configs
-prune_site_checked_file
-
-if [[ ${#SITE_PROXIES[@]} -eq 0 ]]; then
-    echo "ERROR: empty ${SITE_REVERS}"
-    remove_site_checked_file
+if [[ ${#GLOBAL_BACKENDS[@]} -eq 0 ]]; then
+    echo "ERROR: no valid proxy backends in ${GLOBAL_BACKENDS_FILE}" >&2
     exit 1
 fi
+for i in "${!GLOBAL_BACKENDS[@]}"; do
+    SITE_PROXIES+=("${PROXY_LABEL_PREFIX}$((i + 1)).${SITE_DOMAIN}")
+done
 
-if ! verify_all_proxies_dns "${SERVER_IP}"; then
-    handle_proxies_dns_failure "${SERVER_IP}"
+SERVER_IP="${KB_REVERSE_PROXY_SERVER_IP:-$(get_server_public_ip)}"
+[[ -n "$SERVER_IP" ]] || { echo "ERROR: failed to detect the server IP"; exit 1; }
+
+if ! verify_all_proxies_dns "$SERVER_IP"; then
+    if [[ ${#DNS_OK_PROXIES[@]} -eq 0 ]]; then
+        remove_site_checked_file
+    fi
+    print_dns_instructions "$SERVER_IP"
+    exit 1
 fi
-
 ensure_killbot_wildcard_ssl_or_abort
 
-apply_nginx
-if [[ "${NGINX_CHANGED}" -eq 1 ]]; then
-    reload_nginx
-    echo "OK ${SITE_DOMAIN} — nginx reverse proxy is configured, ${SITE_REVERS}"
-else
-    echo "OK ${SITE_DOMAIN} — nginx reverse proxy unchanged, skip reload (${#SITE_PROXIES[@]} proxies, ${SITE_REVERS})"
+mkdir -p "$SITE_DIR"
+tmp="$(mktemp "${SITE_REVERS}.XXXXXXXX")"
+trap 'rm -f -- "$tmp"' EXIT
+for i in "${!SITE_PROXIES[@]}"; do
+    printf '%s:%s\n' "${SITE_PROXIES[i]}" "${GLOBAL_BACKENDS[i]}" >> "$tmp"
+done
+if ! cmp -s "$tmp" "$SITE_REVERS"; then
+    chmod 644 "$tmp"
+    mv -fT -- "$tmp" "$SITE_REVERS"
 fi
+prune_site_checked_file
+echo "OK ${SITE_DOMAIN} — DNS and wildcard certificate verified (${SITE_REVERS})"
