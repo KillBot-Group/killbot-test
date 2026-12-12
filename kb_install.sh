@@ -6448,6 +6448,8 @@ if [ "\$backend_ip" != "localhost" ]; then
 fi
 
 
+rm -f -- "/opt/killbot/lua/\$domain_without_www.disabled" || exit 1
+
 if [ "\$backend_ip" != "localhost" ]; then
     echo "Success: Killbot configuration with verification page for domain \$domain_without_www is configured as a reverse proxy to IP=\$backend_ip"
 else
