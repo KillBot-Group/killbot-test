@@ -6368,7 +6368,7 @@ else
 fi
 
 sudo rm -f /etc/apache2/sites-enabled/\$domain_without_www-killbot.conf
-sudo rm -f /etc/apache2/sites-enabled/\$domain_without_www.conf
+sudo rm -f -- "\$FILE2" || exit 1
 sudo rm -f /etc/nginx/sites-enabled/\$domain_without_www.conf
 
 sudo a2dissite "\$domain_without_www"
@@ -6432,6 +6432,9 @@ kb_apply_service_config() {
 
 kb_apply_service_config apache2 "\$CURRENT_APACHE_HASH" "\$NEW_APACHE_HASH" || exit 1
 kb_apply_service_config nginx "\$CURRENT_NGINX_HASH" "\$NEW_NGINX_HASH" || exit 1
+
+# Remove the retired Apache vhost only after the new configuration is applied.
+sudo rm -f -- "/etc/apache2/sites-available/\$domain_without_www.conf" || exit 1
 
 if [ "\$backend_ip" != "localhost" ]; then
     POSTROUTING_FILE="/opt/killbot/postrouting.txt"
