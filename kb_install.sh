@@ -154,7 +154,7 @@ kb_php_upstream_from_deb() {
 }
 
 kb_php_candidate_version() {
-    apt-cache policy "libapache2-mod-php${1}" 2>/dev/null | awk '/Candidate:/ {print $2; exit}'
+    LC_ALL=C apt-cache policy "libapache2-mod-php${1}" 2>/dev/null | awk '$1 == "Candidate:" {print $2; exit}'
 }
 
 # Ondrej publishes jammy/noble only. Interim Ubuntu (plucky, questing, …)
