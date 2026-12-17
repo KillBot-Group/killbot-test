@@ -2513,15 +2513,21 @@ FILE="/opt/killbot/update-symmetric-ip.sh"
         exit 1
     fi
 
+# Stage the probe on the same filesystem so running checks can finish using
+# their existing script while new calls start using the updated version.
 FILE="/opt/killbot/check_host_curl.sh"
-    kb_download "$FILE" "sh/check_host_curl.sh"
-    
-    if [ $? -eq 0 ]; then
-        echo "The check_host_curl.sh has been successfully loaded."
-    else
-        echo "Error loading the check_host_curl.sh."
-        exit 1
-    fi
+kb_check_host_tmp=$(mktemp "/opt/killbot/.check_host_curl.XXXXXXXX") || exit 1
+if kb_download "$kb_check_host_tmp" "sh/check_host_curl.sh" \
+    && bash -n "$kb_check_host_tmp" \
+    && chown root:root "$kb_check_host_tmp" \
+    && chmod 0755 "$kb_check_host_tmp" \
+    && mv -fT -- "$kb_check_host_tmp" "$FILE"; then
+    echo "The check_host_curl.sh has been successfully loaded."
+else
+    rm -f -- "$kb_check_host_tmp"
+    echo "Error loading the check_host_curl.sh." >&2
+    exit 1
+fi
 
 FILE="/opt/killbot/read_apache_log.sh"
     kb_download "$FILE" "sh/read_apache_log.sh"

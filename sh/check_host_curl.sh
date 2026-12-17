@@ -3,7 +3,9 @@
 set -euo pipefail
 
 ROTATE_CHAIN="KB_POSTROUTING_ROTATE"
-LOCK_FILE="/var/lock/killbot-check-host.lock"
+# Identical probes can overlap. Tag each temporary rule so cleanup removes
+# only the rule created by this invocation.
+RULE_TAG="killbot-check-host-$$-$(date +%s%N)"
 LOG_FILE="/var/log/killbot/check_host_curl.log"
 FALLBACK_LOG_FILE="/tmp/check_host_curl.log"
 
@@ -61,7 +63,7 @@ HOST=$5
 PROTOCOL=${6:-https}
 
 RETURN_PORTS=()
-RULES_ADDED=0
+ADDED_PORTS=()
 BROWSER_PROFILE=0
 USE_SOURCE_BIND=0
 SOURCE_IP_LABEL="auto"
@@ -95,14 +97,14 @@ fi
 
 cleanup() {
     local dport
-    if [ "$RULES_ADDED" -eq 1 ]; then
-        for dport in "${RETURN_PORTS[@]}"; do
-            while iptables -t nat -C "$ROTATE_CHAIN" -s "$SOURCE_IP" -d "$BACKEND_IP" -p tcp --dport "$dport" -j RETURN &>/dev/null; do
-                iptables -t nat -D "$ROTATE_CHAIN" -s "$SOURCE_IP" -d "$BACKEND_IP" -p tcp --dport "$dport" -j RETURN &>/dev/null || true
-            done
-        done
-        log_msg "iptables RETURN removed src=$SOURCE_IP dst=$BACKEND_IP ports=${RETURN_PORTS[*]}"
-    fi
+    for dport in "${ADDED_PORTS[@]}"; do
+        if iptables -w 2 -t nat -D "$ROTATE_CHAIN" -s "$SOURCE_IP" -d "$BACKEND_IP" \
+            -p tcp --dport "$dport" -m comment --comment "$RULE_TAG" -j RETURN &>/dev/null; then
+            log_msg "iptables RETURN removed src=$SOURCE_IP dst=$BACKEND_IP dport=$dport tag=$RULE_TAG"
+        else
+            log_msg "WARN could not remove iptables RETURN src=$SOURCE_IP dst=$BACKEND_IP dport=$dport tag=$RULE_TAG"
+        fi
+    done
 }
 
 pick_browser_profile() {
@@ -188,8 +190,8 @@ run_curl() {
         --http1.1
         --compressed
         --no-keepalive
-        --connect-timeout 15
-        --max-time 25
+        --connect-timeout 5
+        --max-time 7
         -A "$BROWSER_UA"
         -H "Host: ${HOST}"
         -H "X-Real-IP: ${X_REAL_IP}"
@@ -253,38 +255,39 @@ is_valid_code() {
 
 log_msg "=== check_host start pid=$$ user=$(id -un 2>/dev/null || echo unknown) log=$LOG_FILE src=$SOURCE_IP_LABEL dst=$BACKEND_IP port=$PORT host=$HOST url=$URL protocol=$PROTOCOL bind=$USE_SOURCE_BIND ==="
 
-mkdir -p /var/lock
-exec 9>"$LOCK_FILE"
-if ! flock -w 30 9; then
-    log_msg "ERROR flock timeout lock=$LOCK_FILE"
-    printf '0\n'
-    exit 0
-fi
-
 trap cleanup EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 
-if [ "$USE_SOURCE_BIND" -eq 1 ] && iptables -t nat -L "$ROTATE_CHAIN" -n &>/dev/null; then
+if [ "$USE_SOURCE_BIND" -eq 1 ] && iptables -w 2 -t nat -S "$ROTATE_CHAIN" &>/dev/null; then
     for dport in "${RETURN_PORTS[@]}"; do
-        iptables -t nat -I "$ROTATE_CHAIN" 1 -s "$SOURCE_IP" -d "$BACKEND_IP" -p tcp --dport "$dport" -j RETURN &>/dev/null
-        log_msg "iptables RETURN added src=$SOURCE_IP dst=$BACKEND_IP dport=$dport"
+        if ! iptables -w 2 -t nat -I "$ROTATE_CHAIN" 1 -s "$SOURCE_IP" -d "$BACKEND_IP" \
+            -p tcp --dport "$dport" -m comment --comment "$RULE_TAG" -j RETURN &>/dev/null; then
+            log_msg "ERROR could not add iptables RETURN src=$SOURCE_IP dst=$BACKEND_IP dport=$dport tag=$RULE_TAG"
+            printf '0\n'
+            exit 0
+        fi
+        ADDED_PORTS+=("$dport")
+        log_msg "iptables RETURN added src=$SOURCE_IP dst=$BACKEND_IP dport=$dport tag=$RULE_TAG"
     done
-    RULES_ADDED=1
 elif [ "$USE_SOURCE_BIND" -eq 1 ]; then
-    log_msg "iptables chain $ROTATE_CHAIN not found, skip RETURN"
+    log_msg "WARN could not read iptables chain $ROTATE_CHAIN, skip RETURN"
 else
     log_msg "no source bind, skip iptables RETURN"
 fi
 
 HTTP_CODE="000"
-for attempt in 1 2 3; do
+for attempt in 1 2; do
     run_curl "$attempt"
     HTTP_CODE=$(echo "$LAST_HTTP_CODE" | tr -d '[:space:]')
     if is_valid_code "$HTTP_CODE"; then
         log_msg "attempt=$attempt success code=$HTTP_CODE"
         break
     fi
-    log_msg "attempt=$attempt failed code=$HTTP_CODE, retrying..."
-    sleep "0.$(( (RANDOM % 7) + 2 ))"
+    if [ "$attempt" -eq 1 ]; then
+        log_msg "attempt=$attempt failed code=$HTTP_CODE, retrying..."
+        sleep "0.$(( (RANDOM % 7) + 2 ))"
+    fi
 done
 
 if is_valid_code "$HTTP_CODE"; then
