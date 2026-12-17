@@ -1120,8 +1120,8 @@ kb_write_block_hidden_files_snippet() {
     sudo mkdir -p /etc/nginx/snippets
     sudo tee /etc/nginx/snippets/block-hidden-files.conf >/dev/null << 'EOF'
 # Block hidden files and directories, including nested paths.
-# Keep ACME challenges, Bitrix .default and .tmb folders, and .json paths accessible.
-location ~ (^|/)\.(?!well-known(?:/|$)|default(?:/|$)|json(?:/|$)|tmb(?:/|$)) {
+# Keep ACME challenges, Bitrix .default and .tmb folders, and .json and .xml paths accessible.
+location ~ (^|/)\.(?!well-known(?:/|$)|default(?:/|$)|json(?:/|$)|xml(?:/|$)|tmb(?:/|$)) {
     return 403;
 }
 EOF
