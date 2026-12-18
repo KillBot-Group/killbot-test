@@ -5960,6 +5960,7 @@ if [[ "\$need_le_cert" -eq 1 ]]; then
         exit 1
     fi
 
+    sudo ln -sf /etc/nginx/sites-available/\$domain_without_www.conf /etc/nginx/sites-enabled/ || exit 1
     nginx_check=\$(sudo nginx -t 2>&1)
 
     if echo "\$nginx_check" | grep -q "test is successful"; then
@@ -5969,16 +5970,17 @@ if [[ "\$need_le_cert" -eq 1 ]]; then
         exit 1
     fi
     
-    sudo a2ensite "\$domain_without_www-le"
-    sudo ln -sf /etc/nginx/sites-available/\$domain_without_www.conf /etc/nginx/sites-enabled/
+    sudo a2ensite "\$domain_without_www-le" || exit 1
+    for kb_acme_site in "\$domain_without_www" "\$domain_without_www-killbot"; do
+        if [ -e "/etc/apache2/sites-enabled/\$kb_acme_site.conf" ]; then
+            sudo a2dissite "\$kb_acme_site" || exit 1
+        fi
+    done
+    kb_systemctl_retry reload apache2 || exit 1
+    kb_systemctl_retry reload nginx || exit 1
 
-    sudo a2dissite "\$domain_without_www"
-    sudo a2dissite "\$domain_without_www-killbot"    
-    sudo systemctl reload apache2
-    sudo systemctl nginx reload
+    echo "The HTTP-01 configuration for \$domain_without_www is active."
 
-    echo "The site \$domain_without_www-le has been successfully enabled and Apache has been restarted."
-    
     sudo rm -rf /etc/letsencrypt/live/"\$domain_without_www"\*
     sudo rm -rf /etc/letsencrypt/archive/"\$domain_without_www"\*
     sudo rm -rf /etc/letsencrypt/renewal/"\$domain_without_www"\*.conf
