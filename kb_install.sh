@@ -7876,7 +7876,7 @@ if (!\$type) {
 }
 
 if (\$type=="v"){
-    echo "4.06";
+    echo "4.07";
     exit;
 }
 
