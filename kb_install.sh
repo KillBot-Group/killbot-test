@@ -7846,7 +7846,8 @@ cat > /var/www/html/kb.php <<EOF
 <?php
 \$allowedIps = [    
     '45.66.116.213',
-    '45.157.160.212'
+    '45.157.160.212',
+    '135.181.56.231',
 ];
 
 function kb_sanitize(\$value) {
