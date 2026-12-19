@@ -127,7 +127,7 @@ fi
 sudo rm -f /opt/killbot/backup_send.sh /opt/killbot/backup_restore.sh
 
 # PHP2Shell (CVE-2026-109618, CVE-2026-109619): unauthenticated RCE in the
-# interpreter. Fixed in 8.2.35 / 8.3.36 / 8.4.27 / 8.5.12. PHP 8.1 is EOL
+# interpreter. Minimum security releases (2026-12-17): 8.2.37 / 8.3.38 / 8.4.29 / 8.5.14 / 8.6.1. PHP 8.1 is EOL
 # and is not patched. Ubuntu 22.04 ships 8.1, so KillBot installs a patched
 # series from ppa:ondrej/php and runs Apache mpm_prefork + matching mod_php.
 KB_PHP_SERIES=""
@@ -141,16 +141,24 @@ kb_php_is_patched() {
     local ver="$1"
     [[ -n "$ver" ]] || return 1
     case "$ver" in
-        8.5.*) dpkg --compare-versions "$ver" ge "8.5.12" ;;
-        8.4.*) dpkg --compare-versions "$ver" ge "8.4.27" ;;
-        8.3.*) dpkg --compare-versions "$ver" ge "8.3.36" ;;
-        8.2.*) dpkg --compare-versions "$ver" ge "8.2.35" ;;
+        8.6.*) dpkg --compare-versions "$ver" ge "8.6.1" ;;
+        8.5.*) dpkg --compare-versions "$ver" ge "8.5.14" ;;
+        8.4.*) dpkg --compare-versions "$ver" ge "8.4.29" ;;
+        8.3.*) dpkg --compare-versions "$ver" ge "8.3.38" ;;
+        8.2.*) dpkg --compare-versions "$ver" ge "8.2.37" ;;
         *) return 1 ;;
     esac
 }
 
 kb_php_upstream_from_deb() {
     echo "${1:-}" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true
+}
+
+kb_php_package_is_patched() {
+    local package_version
+    package_version=$(dpkg-query -W -f='${db:Status-Status} ${Version}' "$1" 2>/dev/null) || return 1
+    [[ "$package_version" == "installed "* ]] || return 1
+    kb_php_is_patched "$(kb_php_upstream_from_deb "${package_version#installed }")"
 }
 
 kb_php_candidate_version() {
@@ -207,7 +215,7 @@ kb_php_pick_series() {
     local -a order=()
     preferred="$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;' 2>/dev/null || true)"
     case "$preferred" in
-        8.2|8.3|8.4|8.5) order+=("$preferred") ;;
+        8.2|8.3|8.4|8.5|8.6) order+=("$preferred") ;;
     esac
     case "${OS_VERSION}" in
         22.04|24.04) order+=(8.3 8.4 8.5 8.2) ;;
@@ -215,7 +223,7 @@ kb_php_pick_series() {
         26.04) order+=(8.5 8.4 8.3 8.2) ;;
         *) order+=(8.3 8.4 8.5 8.2) ;;
     esac
-    for series in "${order[@]}"; do
+    for series in "${order[@]}" 8.6; do
         [[ " $seen " == *" $series "* ]] && continue
         seen+=" $series"
         cand="$(kb_php_candidate_version "$series")"
@@ -225,7 +233,7 @@ kb_php_pick_series() {
             echo "$series"
             return 0
         fi
-        echo "Skipping PHP ${series}: apt candidate ${cand} is not patched (need 8.2.35 / 8.3.36 / 8.4.27 / 8.5.12)." >&2
+        echo "Skipping PHP ${series}: apt candidate ${cand} is not patched (need 8.2.37 / 8.3.38 / 8.4.29 / 8.5.14 / 8.6.1)." >&2
     done
     return 1
 }
@@ -440,9 +448,10 @@ kb_install_patched_php() {
     # series. If CLI is 8.3 but libapache2-mod-php8.3 was removed, install it.
     if kb_php_is_patched "$php_ver"; then
         series="$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;' 2>/dev/null || true)"
-        if [[ -n "$series" ]] && kb_php_apache_module_ready "$series"; then
+        if [[ -n "$series" ]] && kb_php_apache_module_ready "$series" &&
+            kb_php_package_is_patched "libapache2-mod-php${series}"; then
             KB_PHP_SERIES="$series"
-            echo "PHP ${php_ver} is already patched for PHP2Shell (CVE-2026-109618 / CVE-2026-109619). Skipping PHP repo and reinstall."
+            echo "PHP ${php_ver} meets the December 2026 security minimum. Skipping PHP repo and reinstall."
             kb_php_disable_jit "$series"
             kb_php_enable_apache_module "$series"
             kb_php_remove_other_mod_packages "$series"
@@ -450,16 +459,16 @@ kb_install_patched_php() {
             kb_apache_configtest
             return 0
         fi
-        echo "PHP ${php_ver} is patched but Apache module php${series:-?} is missing. Installing matching libapache2-mod-php..."
+        echo "PHP ${php_ver} is patched but Apache module php${series:-?} needs installation or an update. Installing matching libapache2-mod-php..."
     else
-        echo "PHP ${php_ver:-not installed} is vulnerable or missing. Installing patched PHP (PHP2Shell CVE-2026-109618 / CVE-2026-109619)..."
+        echo "PHP ${php_ver:-not installed} is missing or below the December 2026 security minimum. Installing patched PHP..."
     fi
 
     kb_enable_ondrej_php_ppa || true
 
     series="$(kb_php_pick_series || true)"
     if [[ -z "$series" ]]; then
-        echo "ERROR: no patched PHP package is available (need 8.2.35+, 8.3.36+, 8.4.27+, or 8.5.12+)." >&2
+        echo "ERROR: no patched PHP package is available (need 8.2.37+, 8.3.38+, 8.4.29+, 8.5.14+, or 8.6.1+)." >&2
         echo "Ubuntu ${OS_VERSION} archive PHP is not patched. Enable ppa:ondrej/php (noble fallback on non-LTS) and retry." >&2
         php -v 2>/dev/null || true
         exit 1
@@ -471,7 +480,7 @@ kb_install_patched_php() {
     kb_php_disable_other_apache_modules "$series"
     kb_apache_freeze_service
 
-    sudo apt-get install -y "php${series}" "php${series}-cli" "libapache2-mod-php${series}"
+    sudo apt-get install -y "php${series}" "php${series}-cli" "libapache2-mod-php${series}" || exit 1
     kb_php_use_cli "$series"
     kb_php_install_extensions "$series"
     kb_php_disable_jit "$series"
@@ -487,8 +496,12 @@ kb_install_patched_php() {
     fi
     echo "PHP CLI: $(php -v 2>/dev/null | head -n 1)"
     if ! kb_php_is_patched "$php_ver"; then
-        echo "ERROR: PHP ${php_ver:-not installed} is still vulnerable to PHP2Shell." >&2
-        echo "Required: 8.2.35, 8.3.36, 8.4.27, or 8.5.12 (or newer in that series). PHP 8.1 is not supported." >&2
+        echo "ERROR: PHP ${php_ver:-not installed} is below the required security version." >&2
+        echo "Required: 8.2.37, 8.3.38, 8.4.29, 8.5.14, or 8.6.1 (or newer in that series). PHP 8.1 is not supported." >&2
+        exit 1
+    fi
+    if ! kb_php_package_is_patched "libapache2-mod-php${series}"; then
+        echo "ERROR: Apache PHP module for PHP ${series} is below the required security version." >&2
         exit 1
     fi
     KB_PHP_SERIES="$series"
@@ -1824,7 +1837,11 @@ fwrite(STDERR, "Apache disable_functions in {$ini}: " . implode(',', array_keys(
 PHP
     done
 
-    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "php${series}-fpm"
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "php${series}-fpm" || exit 1
+    if ! kb_php_package_is_patched "php${series}-fpm"; then
+        echo "ERROR: PHP-FPM ${series} is below the required security version." >&2
+        exit 1
+    fi
     # The package enables a handler for every .php file. Turn that off so
     # mod_php keeps get.php and the rest. Only kb.php uses the kb pool.
     sudo a2disconf "php${series}-fpm" >/dev/null 2>&1 || true
@@ -4984,15 +5001,16 @@ status() {
     php_ver=\$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION.".".PHP_RELEASE_VERSION;' 2>/dev/null || true)
     php_ok=0
     case "\$php_ver" in
-        8.5.*) dpkg --compare-versions "\$php_ver" ge 8.5.12 && php_ok=1 ;;
-        8.4.*) dpkg --compare-versions "\$php_ver" ge 8.4.27 && php_ok=1 ;;
-        8.3.*) dpkg --compare-versions "\$php_ver" ge 8.3.36 && php_ok=1 ;;
-        8.2.*) dpkg --compare-versions "\$php_ver" ge 8.2.35 && php_ok=1 ;;
+        8.6.*) dpkg --compare-versions "\$php_ver" ge 8.6.1 && php_ok=1 ;;
+        8.5.*) dpkg --compare-versions "\$php_ver" ge 8.5.14 && php_ok=1 ;;
+        8.4.*) dpkg --compare-versions "\$php_ver" ge 8.4.29 && php_ok=1 ;;
+        8.3.*) dpkg --compare-versions "\$php_ver" ge 8.3.38 && php_ok=1 ;;
+        8.2.*) dpkg --compare-versions "\$php_ver" ge 8.2.37 && php_ok=1 ;;
     esac
     if [ "\$php_ok" -eq 1 ]; then
-        echo "PHP \$php_ver is patched for PHP2Shell (CVE-2026-109618, CVE-2026-109619)."
+        echo "PHP \$php_ver meets the December 2026 security minimum."
     else
-        echo "ERROR: PHP \${php_ver:-not installed} is vulnerable to PHP2Shell. Need 8.2.35+, 8.3.36+, 8.4.27+, or 8.5.12+. PHP 8.1 is not supported. Run: sudo /opt/killbot/UpdateAll.sh" >&2
+        echo "ERROR: PHP \${php_ver:-not installed} is below the required security version. Need 8.2.37+, 8.3.38+, 8.4.29+, 8.5.14+, or 8.6.1+. PHP 8.1 is not supported. Run: sudo /opt/killbot/UpdateAll.sh" >&2
         failed=1
     fi
 
