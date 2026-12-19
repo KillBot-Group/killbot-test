@@ -131,6 +131,7 @@ sudo rm -f /opt/killbot/backup_send.sh /opt/killbot/backup_restore.sh
 # and is not patched. Ubuntu 22.04 ships 8.1, so KillBot installs a patched
 # series from ppa:ondrej/php and runs Apache mpm_prefork + matching mod_php.
 KB_PHP_SERIES=""
+KB_PHP_UPDATE_PENDING=0
 
 kb_php_release() {
     local bin="${1:-php}"
@@ -154,11 +155,32 @@ kb_php_upstream_from_deb() {
     echo "${1:-}" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true
 }
 
-kb_php_package_is_patched() {
+kb_php_installed_package_release() {
     local package_version
     package_version=$(dpkg-query -W -f='${db:Status-Status} ${Version}' "$1" 2>/dev/null) || return 1
     [[ "$package_version" == "installed "* ]] || return 1
-    kb_php_is_patched "$(kb_php_upstream_from_deb "${package_version#installed }")"
+    kb_php_upstream_from_deb "${package_version#installed }"
+}
+
+kb_php_package_is_patched() {
+    kb_php_is_patched "$(kb_php_installed_package_release "$1")"
+}
+
+kb_php_previous_minimum() {
+    case "$1" in
+        8.2) echo 8.2.35 ;;
+        8.3) echo 8.3.36 ;;
+        8.4) echo 8.4.27 ;;
+        8.5) echo 8.5.12 ;;
+        8.6) echo 8.6.0 ;;
+        *) return 1 ;;
+    esac
+}
+
+kb_php_meets_previous_minimum() {
+    local series="$1" version="$2" minimum
+    minimum="$(kb_php_previous_minimum "$series")" || return 1
+    [[ "$version" == "$series".* ]] && dpkg --compare-versions "$version" ge "$minimum"
 }
 
 kb_php_candidate_version() {
@@ -442,8 +464,9 @@ EOF
 }
 
 kb_install_patched_php() {
-    local series cand php_ver pkg
+    local series cand php_ver pkg installed_series module_version
     php_ver="$(kb_php_release)"
+    installed_series="${php_ver%.*}"
     # Ubuntu 22.04 with patched 8.3 already: only switch Apache to that
     # series. If CLI is 8.3 but libapache2-mod-php8.3 was removed, install it.
     if kb_php_is_patched "$php_ver"; then
@@ -468,8 +491,21 @@ kb_install_patched_php() {
 
     series="$(kb_php_pick_series || true)"
     if [[ -z "$series" ]]; then
+        if kb_php_meets_previous_minimum "$installed_series" "$php_ver" &&
+            kb_php_apache_module_ready "$installed_series" &&
+            module_version="$(kb_php_installed_package_release "libapache2-mod-php${installed_series}")" &&
+            kb_php_meets_previous_minimum "$installed_series" "$module_version"; then
+            KB_PHP_SERIES="$installed_series"
+            KB_PHP_UPDATE_PENDING=1
+            kb_php_disable_jit "$installed_series"
+            kb_php_enable_apache_module "$installed_series"
+            kb_apache_configtest
+            echo "WARNING: no patched PHP package is available. Continuing with installed PHP ${php_ver} and its Apache module." >&2
+            echo "WARNING: the December 2026 PHP security update is still pending. Rerun this installer when updated packages are available." >&2
+            return 0
+        fi
         echo "ERROR: no patched PHP package is available (need 8.2.37+, 8.3.38+, 8.4.29+, 8.5.14+, or 8.6.1+)." >&2
-        echo "Ubuntu ${OS_VERSION} archive PHP is not patched. Enable ppa:ondrej/php (noble fallback on non-LTS) and retry." >&2
+        echo "No usable existing PHP and Apache module were found." >&2
         php -v 2>/dev/null || true
         exit 1
     fi
@@ -1839,8 +1875,13 @@ PHP
 
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "php${series}-fpm" || exit 1
     if ! kb_php_package_is_patched "php${series}-fpm"; then
-        echo "ERROR: PHP-FPM ${series} is below the required security version." >&2
-        exit 1
+        if [[ "$KB_PHP_UPDATE_PENDING" -eq 1 ]] &&
+            kb_php_meets_previous_minimum "$series" "$(kb_php_installed_package_release "php${series}-fpm")"; then
+            echo "WARNING: PHP-FPM ${series} is also awaiting the December 2026 security update." >&2
+        else
+            echo "ERROR: PHP-FPM ${series} is below the required security version." >&2
+            exit 1
+        fi
     fi
     # The package enables a handler for every .php file. Turn that off so
     # mod_php keeps get.php and the rest. Only kb.php uses the kb pool.
