@@ -7957,7 +7957,6 @@ chmod 755 /opt/killbot/sh/waf_http_admin.sh
 cat > /var/www/html/kb.php <<EOF
 <?php
 \$allowedIps = [    
-    '45.66.116.213',
     '45.157.160.212',
     '135.181.56.231',
 ];
@@ -8016,7 +8015,7 @@ if (is_file("/opt/killbot/settings.php")) {
     include "/opt/killbot/settings.php";
 }
 \$kb_config_locked = (\$kb_allow_install_sh === false || \$kb_allow_install_sh === 0 || \$kb_allow_install_sh === "0" || \$kb_allow_install_sh === "false");
-\$kb_readonly_types = array("v", "check_host", "check_site_config", "health_check", "healf_check", "access_log", "blocked_ips");
+\$kb_readonly_types = array("v", "check_host", "check_site_config", "check_cdn_ip_source", "health_check", "healf_check", "access_log", "blocked_ips");
 if (\$kb_config_locked && !in_array(\$type, \$kb_readonly_types, true)) {
     echo "ERROR: server configuration via kb.php is disabled in /opt/killbot/settings.php (kb_allow_install_sh = false)";
     exit;
@@ -8205,6 +8204,29 @@ if (\$type == "health_check" || \$type == "healf_check") {
         echo "OK";
         exit;
     }
+}
+
+if (\$type === "check_cdn_ip_source") {
+    \$host = strtolower(rtrim((string) \$domain_no_www, '.'));
+    if (!preg_match('/^[a-z0-9][a-z0-9.-]*\$/D', \$host) || strpos(\$host, '..') !== false) {
+        echo 'unknown';
+        exit;
+    }
+
+    \$file = "/opt/killbot/settings/{\$host}/official_allowed_ips_genetated.txt";
+    \$installed = is_readable(\$file) ? file(\$file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) : false;
+    \$context = stream_context_create(['http' => ['timeout' => 5, 'follow_location' => 0]]);
+    \$body = @file_get_contents('https://killbot.ru/api/ips/cdnvideo.json', false, \$context, 0, 262144);
+    \$feed = is_string(\$body) ? json_decode(\$body, true) : null;
+    \$expected = array_column(\$feed['prefixes'] ?? [], 'ipv4Prefix');
+    if (!\$expected) {
+        echo 'source_unavailable';
+    } elseif (!is_array(\$installed) || array_diff(\$expected, array_map('trim', \$installed))) {
+        echo 'not_loaded';
+    } else {
+        echo 'loaded';
+    }
+    exit;
 }
 
 if (\$type === "check_site_config") {
