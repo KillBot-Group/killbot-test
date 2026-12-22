@@ -68,10 +68,38 @@ kb_download() {
   local dest="$1"
   local path="$2"
   local url="${KB_GIT_RAW}/${path}"
-  if ! timeout 15 curl --connect-timeout 10 -f -L -H "Cache-Control: no-cache" -H "Pragma: no-cache" -o "$dest" "$url"; then
-    echo "ERROR: download failed: $url" >&2
-    return 1
-  fi
+  local tmp attempt rc status delay=2
+  tmp=$(mktemp) || return 1
+  for attempt in 1 2 3 4; do
+    if status=$(curl -fsSL --connect-timeout 10 --max-time 20 \
+        -H "Cache-Control: no-cache" -H "Pragma: no-cache" \
+        -w '%{http_code}' -o "$tmp" "$url"); then
+      if [[ -s "$tmp" ]]; then
+        # Preserve existing ownership and permissions, including executable scripts.
+        if cat "$tmp" > "$dest"; then
+          rm -f -- "$tmp"
+          return 0
+        fi
+        echo "ERROR: cannot write $dest" >&2
+        rm -f -- "$tmp"
+        return 1
+      fi
+      rc=52 # Empty response
+    else
+      rc=$?
+    fi
+    case "$rc:$status" in
+      5:*|6:*|7:*|16:*|18:*|28:*|52:*|55:*|56:*|92:*|22:408|22:429|22:500|22:502|22:503|22:504) ;;
+      *) break ;;
+    esac
+    if (( attempt == 4 )); then break; fi
+    echo "WARNING: $url (curl $rc, HTTP ${status:-000}, attempt $attempt/4), retrying in ${delay}s" >&2
+    sleep "$delay"
+    delay=$((delay * 2))
+  done
+  rm -f -- "$tmp"
+  echo "ERROR: download failed: $url (curl $rc, HTTP ${status:-000}, attempts: $attempt)" >&2
+  return 1
 }
 
 # sudo resets the environment, so NEEDRESTART_* from the launch command never
