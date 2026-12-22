@@ -105,5 +105,21 @@ if [[ ! -s kbi.sh.new ]]; then
 fi
 mv -f kbi.sh.new kbi.sh
 chmod +x kbi.sh
-echo "Installing with KB_GIT_REPO=${KB_GIT_REPO} KB_GIT_REF=${KB_GIT_REF}"
-yes '' | sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a KB_GIT_REPO="${KB_GIT_REPO}" KB_GIT_REF="${KB_GIT_REF}" ./kbi.sh
+log_dir=/var/log/killbot-installer
+install -d -m 0700 -- "$log_dir"
+log_file=$(mktemp "$log_dir/update_$(date -u +%Y%m%dT%H%M%SZ)_XXXXXX")
+echo "Installer log: $log_file"
+
+set +e
+{
+    echo "Installing with KB_GIT_REPO=${KB_GIT_REPO} KB_GIT_REF=${KB_GIT_REF}"
+    yes '' | sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a KB_GIT_REPO="${KB_GIT_REPO}" KB_GIT_REF="${KB_GIT_REF}" ./kbi.sh
+    installer_status=${PIPESTATUS[1]}
+    echo "Installer exit code: $installer_status"
+    exit "$installer_status"
+} 2>&1 | tee -- "$log_file"
+statuses=("${PIPESTATUS[@]}")
+if (( statuses[0] != 0 )); then
+    exit "${statuses[0]}"
+fi
+exit "${statuses[1]}"
