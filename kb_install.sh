@@ -5104,6 +5104,15 @@ status() {
     esac
     if [ "\$php_ok" -eq 1 ]; then
         echo "PHP \$php_ver meets the December 2026 security minimum."
+    elif [[ "\$php_ver" =~ ^8\\.[2-6]\\. ]]; then
+        php_series=\${php_ver%.*}
+        echo "WARNING: PHP \$php_ver is below the security minimum. Required: 8.2.37+, 8.3.38+, 8.4.29+, 8.5.14+, or 8.6.1+." >&2
+        echo "  sudo apt-get update" >&2
+        echo "  apt-cache policy php\${php_series}-cli php\${php_series}-fpm libapache2-mod-php\${php_series}" >&2
+        echo "  If candidates meet the minimum, upgrade with:" >&2
+        echo "  sudo apt-get install --only-upgrade php\${php_series}-cli php\${php_series}-fpm libapache2-mod-php\${php_series}" >&2
+        echo "  sudo systemctl restart php\${php_series}-fpm apache2 && sudo kb status" >&2
+        echo "  If no suitable candidate is available, check your configured PHP package repository." >&2
     else
         echo "ERROR: PHP \${php_ver:-not installed} is below the required security version. Need 8.2.37+, 8.3.38+, 8.4.29+, 8.5.14+, or 8.6.1+. PHP 8.1 is not supported. Run: sudo /opt/killbot/UpdateAll.sh" >&2
         failed=1
