@@ -203,8 +203,10 @@ kb_enable_sury_php() {
     sudo add-apt-repository -y universe || true
     if [[ ! -s "$keyring" ]]; then
         package=$(mktemp /tmp/killbot-keyring.XXXXXXXX.deb) || return 1
+        echo "Installing Sury keyring (waiting up to 120 seconds for the dpkg lock)..."
         if ! curl -fsSL --retry 2 --max-time 60 https://packages.sury.org/debsuryorg-archive-keyring.deb -o "$package" ||
-           ! sudo dpkg -i "$package"; then
+           ! sudo apt-get -o DPkg::Lock::Timeout=120 install -y "$package"; then
+            echo "WARNING: Sury keyring installation failed. Check the curl or APT error above." >&2
             rm -f "$package"
             return 1
         fi
