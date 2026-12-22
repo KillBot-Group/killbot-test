@@ -3760,7 +3760,9 @@ server {
     
     #if (\\\$args ~ (^|&)(param1|param2|param3)(=|&|\\\$)) { return 444; } # block if a query parameter is one of param1,param2,param3... (useful during DDoS)
 
-    location ^~ /.well-known {
+"
+if [[ "\${KB_WILDCARD_CERT:-0}" != 1 ]]; then
+    nginXconfigContent+="    location ^~ /.well-known {
 
     if (\\\$kb_should_block) { return 444; }
 
@@ -3775,7 +3777,9 @@ server {
         allow all;
     }
 
-    location / {
+"
+fi
+nginXconfigContent+="    location / {
 
         if (\\\$kb_should_block) { return 444; }
 
@@ -3935,13 +3939,17 @@ configContent="<VirtualHost 127.0.0.1:8443>
         Require all denied
     </Directory>
    
-    <Directory '/var/www/html/.well-known'>
+"
+if [[ "\${KB_WILDCARD_CERT:-0}" != 1 ]]; then
+    configContent+="    <Directory '/var/www/html/.well-known'>
         Options None
         AllowOverride None
         Require all granted
     </Directory>
 
-    # /js/cn.js is PHP that prints JavaScript.
+"
+fi
+configContent+="    # /js/cn.js is PHP that prints JavaScript.
     Alias /js/cn.js /var/www/html/solver/js/cn.js
     <Location \"/js/cn.js\">
         SetHandler application/x-httpd-php
@@ -3995,9 +4003,13 @@ configContent+="
 
         ProxyPass /js/cn.js !
 
-        ProxyPass /.well-known !
+"
+if [[ "\${KB_WILDCARD_CERT:-0}" != 1 ]]; then
+    configContent+="        ProxyPass /.well-known !
         ProxyPass /var/www/html/.well-known !
-        
+"
+fi
+configContent+="
         # set X-Real-IP if not exist
         RequestHeader setIfEmpty X-Real-IP \"%{REAL_REMOTE_ADDR}e\"
 
@@ -6186,8 +6198,7 @@ is_wildcard_cert() {
   local certfile="\$1"  
   if [[ ! -f "\$certfile" ]]; then return 1; fi
 
-  #get domain from certpath like "SERTDIR/{domain}/fullchain.pem"
-  local domain=\$(echo "\$certfile" | rev | cut -d'/' -f2 | rev)
+  local domain="\$2"
 
   mapfile -t dns_entries < <(openssl x509 -in "\$certfile" -noout -text 2>/dev/null | grep -oP 'DNS:[^,]+' | sed 's/^DNS://')
   for n in "\${dns_entries[@]}"; do
@@ -6197,8 +6208,6 @@ is_wildcard_cert() {
   done
   return 1
 }
-
-wlpath="\$wlpath,/.well-known/"
 
 php_script=""
 apache_script=""
@@ -6226,12 +6235,11 @@ else
 fi
 
 lua_agents=\$(make_lua_array "allowed_agents" "\$wlua")
-lua_paths=\$(make_lua_array "allowed_paths" "\$wlpath")
 lua_ips=\$(make_lua_array "allowed_ips" "\$wlip")
 
 subdomain_alias=""
 enable_proxy_vhosts=0
-if is_wildcard_cert "\$SSLCertificateFile"; then
+if is_wildcard_cert "\$SSLCertificateFile" "\$domain_without_www"; then
     subdomain_alias="ServerAlias *.\$domain_without_www"
     enable_proxy_vhosts=1
     echo "Wildcard certificate detected: \$SSLCertificateFile. Configuring Apache for all subdomains"
@@ -6241,11 +6249,13 @@ if is_wildcard_cert "\$SSLCertificateFile"; then
         nohup /opt/killbot/setup_killbot_reverse_proxy.sh "\$domain_without_www" -y >> "\$log_file" 2>&1 </dev/null &
     echo "OK: setup_killbot_reverse_proxy started in background (log: \$log_file)"
 else
+    wlpath="\$wlpath,/.well-known/"
     echo "Wildcard certificate not detected. Removing killbot_revers files for \$domain_without_www"
     rm -f \
         "/opt/killbot/settings/\$domain_without_www/killbot_revers" \
         "/opt/killbot/settings/\$domain_without_www/killbot_revers_checked"
 fi
+lua_paths=\$(make_lua_array "allowed_paths" "\$wlpath")
 
 
 if [[ "\$le" -eq 0 ]]; then    
@@ -6381,7 +6391,7 @@ server {
 
 # Creating an Apache configuration file with KillBot support so that the site opens through the KillBot verification screen.
 nginx_stage=\$(mktemp "/etc/nginx/sites-available/\$domain_without_www.conf.XXXXXXXX") || exit 1
-if ! output=\$(KB_NGINX_OUTPUT="\$nginx_stage" /opt/killbot/sh/\$domain_without_www-killbot.sh "\$domain_without_www" "\$main_domain" "\$secondary_domain" "\$backend_ip" "\$wlua" "\$wlpath" "\$wlip" "\$cdn_static" "\$cdn_domain" "\$cdn_paths" "\$https"); then
+if ! output=\$(KB_NGINX_OUTPUT="\$nginx_stage" KB_WILDCARD_CERT="\$enable_proxy_vhosts" /opt/killbot/sh/\$domain_without_www-killbot.sh "\$domain_without_www" "\$main_domain" "\$secondary_domain" "\$backend_ip" "\$wlua" "\$wlpath" "\$wlip" "\$cdn_static" "\$cdn_domain" "\$cdn_paths" "\$https"); then
     rm -f -- "\$nginx_stage"
     echo "\$output" >&2
     exit 1
@@ -7947,7 +7957,7 @@ if (!\$type) {
 }
 
 if (\$type=="v"){
-    echo "4.10";
+    echo "4.11";
     exit;
 }
 
