@@ -2615,6 +2615,10 @@ FILE="/opt/killbot/update-symmetric-ip.sh"
 
 # Stage the probe on the same filesystem so running checks can finish using
 # their existing script while new calls start using the updated version.
+kb_download "/opt/killbot/check_site_config.sh" "sh/check_site_config.sh"
+chown root:root /opt/killbot/check_site_config.sh
+chmod 0755 /opt/killbot/check_site_config.sh
+
 FILE="/opt/killbot/check_host_curl.sh"
 kb_check_host_tmp=$(mktemp "/opt/killbot/.check_host_curl.XXXXXXXX") || exit 1
 if kb_download "$kb_check_host_tmp" "sh/check_host_curl.sh" \
@@ -8012,7 +8016,7 @@ if (is_file("/opt/killbot/settings.php")) {
     include "/opt/killbot/settings.php";
 }
 \$kb_config_locked = (\$kb_allow_install_sh === false || \$kb_allow_install_sh === 0 || \$kb_allow_install_sh === "0" || \$kb_allow_install_sh === "false");
-\$kb_readonly_types = array("v", "check_host", "health_check", "healf_check", "access_log", "blocked_ips");
+\$kb_readonly_types = array("v", "check_host", "check_site_config", "health_check", "healf_check", "access_log", "blocked_ips");
 if (\$kb_config_locked && !in_array(\$type, \$kb_readonly_types, true)) {
     echo "ERROR: server configuration via kb.php is disabled in /opt/killbot/settings.php (kb_allow_install_sh = false)";
     exit;
@@ -8201,6 +8205,17 @@ if (\$type == "health_check" || \$type == "healf_check") {
         echo "OK";
         exit;
     }
+}
+
+if (\$type === "check_site_config") {
+    \$checker = '/opt/killbot/check_site_config.sh';
+    if (!is_executable(\$checker) || !function_exists('shell_exec')) {
+        echo 'unsupported';
+        exit;
+    }
+    \$result = trim((string) shell_exec(\$checker . ' ' . escapeshellarg((string) \$domain)));
+    echo in_array(\$result, ['configured', 'not_configured'], true) ? \$result : 'unknown';
+    exit;
 }
 
 if (\$type == "check_host") {
