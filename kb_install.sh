@@ -129,7 +129,7 @@ sudo rm -f /opt/killbot/backup_send.sh /opt/killbot/backup_restore.sh
 # PHP2Shell (CVE-2026-109618, CVE-2026-109619): unauthenticated RCE in the
 # interpreter. Minimum security releases (2026-12-17): 8.2.37 / 8.3.38 / 8.4.29 / 8.5.14 / 8.6.1. PHP 8.1 is EOL
 # and is not patched. Ubuntu 22.04 ships 8.1, so KillBot installs a patched
-# series from ppa:ondrej/php and runs Apache mpm_prefork + matching mod_php.
+# series from packages.sury.org/php and runs Apache mpm_prefork + matching mod_php.
 KB_PHP_SERIES=""
 KB_PHP_UPDATE_PENDING=0
 
@@ -187,49 +187,40 @@ kb_php_candidate_version() {
     LC_ALL=C apt-cache policy "libapache2-mod-php${1}" 2>/dev/null | awk '$1 == "Candidate:" {print $2; exit}'
 }
 
-# Ondrej publishes jammy/noble only. Interim Ubuntu (plucky, questing, …)
-# gets a source file with no Release; point it at noble instead of dropping
-# the PPA — otherwise PHP2Shell-patched packages are unavailable.
-kb_php_rewrite_ondrej_suite() {
-    local suite="${1:-noble}"
-    local f found=0
-    local nullglob_was=0
-    shopt -q nullglob && nullglob_was=1
-    shopt -s nullglob
-    for f in /etc/apt/sources.list.d/*ondrej*php* /etc/apt/sources.list.d/*ondrej-ubuntu-php*; do
-        [ -f "$f" ] || continue
-        found=1
-        sudo sed -i -E \
-            -e "s/^(Suites:[[:space:]]*).*/\\1${suite}/" \
-            -e "s#(ondrej/php/ubuntu[/]*)[[:space:]]+[A-Za-z0-9]+#\\1 ${suite}#" \
-            "$f"
-    done
-    [ "$nullglob_was" -eq 1 ] || shopt -u nullglob
-    [ "$found" -eq 1 ]
-}
-
-kb_enable_ondrej_php_ppa() {
-    echo "Enabling ppa:ondrej/php for patched PHP packages..."
-    sudo apt-get install -y software-properties-common ca-certificates gnupg
+# The legacy Launchpad PPA is frozen. Use Sury's signed Ubuntu archive.
+kb_enable_sury_php() {
+    local suite keyring package source
+    case "$OS_VERSION" in
+        22.04) suite=jammy ;;
+        24.04) suite=noble ;;
+        25.04|25.10) suite=noble ;;
+        26.04) suite=resolute ;;
+        *) return 1 ;;
+    esac
+    echo "Using packages.sury.org/php ($suite) for Ubuntu $OS_VERSION."
+    keyring=/usr/share/keyrings/debsuryorg-archive-keyring.gpg
+    source=/etc/apt/sources.list.d/killbot-php.sources
     sudo add-apt-repository -y universe || true
-    if ! sudo add-apt-repository -y ppa:ondrej/php; then
-        echo "WARNING: could not add ppa:ondrej/php; trying Ubuntu packages only."
-        sudo apt-get update -y --allow-releaseinfo-change || true
-        return 1
+    if [[ ! -s "$keyring" ]]; then
+        package=$(mktemp /tmp/killbot-keyring.XXXXXXXX.deb) || return 1
+        if ! curl -fsSL --retry 2 --max-time 60 https://packages.sury.org/debsuryorg-archive-keyring.deb -o "$package" ||
+           ! sudo dpkg -i "$package"; then
+            rm -f "$package"
+            return 1
+        fi
+        rm -f "$package"
     fi
-    if sudo apt-get update -y --allow-releaseinfo-change; then
-        echo "ppa:ondrej/php is enabled."
-        return 0
+    [[ -s "$keyring" ]] || return 1
+    if ! grep -qsE '^URIs:[[:space:]]+https://packages.sury.org/php/?[[:space:]]*$' /etc/apt/sources.list.d/php.sources; then
+        sudo tee "$source" >/dev/null <<EOF || return 1
+Types: deb
+URIs: https://packages.sury.org/php/
+Suites: $suite
+Components: main
+Signed-By: $keyring
+EOF
     fi
-    echo "WARNING: ppa:ondrej/php has no packages for Ubuntu ${OS_VERSION}; using noble."
-    if kb_php_rewrite_ondrej_suite noble && sudo apt-get update -y --allow-releaseinfo-change; then
-        echo "ppa:ondrej/php is enabled (noble packages on Ubuntu ${OS_VERSION})."
-        return 0
-    fi
-    echo "WARNING: ppa:ondrej/php noble packages failed to load; removing it."
-    sudo add-apt-repository -y --remove ppa:ondrej/php || true
-    sudo apt-get update -y --allow-releaseinfo-change || true
-    return 1
+    sudo apt-get update -y --allow-releaseinfo-change
 }
 
 kb_php_pick_series() {
@@ -504,7 +495,7 @@ kb_install_patched_php() {
         echo "PHP ${php_ver:-not installed} is missing or below the December 2026 security minimum. Installing patched PHP..."
     fi
 
-    kb_enable_ondrej_php_ppa || true
+    kb_enable_sury_php || echo "WARNING: could not refresh the Sury PHP repository. Checking available packages." >&2
 
     series="$(kb_php_pick_series || true)"
     if [[ -z "$series" ]]; then
