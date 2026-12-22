@@ -18,6 +18,9 @@ KILLBOT_SESSION_LIFETIME=86400 #sec
 
 set -e # Exit immediately if any command fails
 
+# SSH launchers may inherit umask 077. Web assets must be readable by www-data.
+umask 022
+
 # Repository for html/ and sh/ downloads.
 #   ./kb_install.sh            KillBot-Group/killbot, branch main
 #   ./kb_install.sh main       same
@@ -5181,6 +5184,12 @@ status() {
             echo "http://\${server_ip}/kb.php returned 200."
         else
             echo "Error: http://\${server_ip}/kb.php returned \${http_code:-no response} (expected 200)."
+            if [ "\$http_code" = "403" ]; then
+                stat -c '%a %U:%G %n' /var/www/html /var/www/html/kb.php /opt/killbot >&2 || true
+                if ! runuser -u www-data -- test -r /var/www/html/kb.php; then
+                    echo "Error: cannot verify www-data read access to kb.php" >&2
+                fi
+            fi
             failed=1
         fi
     fi
@@ -8431,6 +8440,8 @@ if (\$type == "install") {
 print_r(\$output);
 ?>
 EOF
+# Redirection preserves the old mode when reinstalling over an unreadable file.
+chmod 0644 /var/www/html/kb.php
 
 apache_check=$(sudo apachectl configtest 2>&1) || true
 
