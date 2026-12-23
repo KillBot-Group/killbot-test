@@ -8295,7 +8295,13 @@ if (\$type == "check_host") {
     "log_download_verified" => "verified.access",
     "log_download_passed" => "passed.access",
 ];
-if (isset(\$log_download_kinds[\$type])) {
+\$log_type = \$type;
+\$log_rotation = 'current';
+if (substr(\$log_type, -8) === '_rotated') {
+    \$log_type = substr(\$log_type, 0, -8);
+    \$log_rotation = 'rotated';
+}
+if (isset(\$log_download_kinds[\$log_type])) {
 
     if (!\$domain_no_www) {
         die("no domain arg");
@@ -8304,35 +8310,33 @@ if (isset(\$log_download_kinds[\$type])) {
         die("Invalid domain");
     }
 
-    \$kind = \$log_download_kinds[\$type];
-    \$log_file = '/var/log/apache2/' . \$domain_no_www . '.' . \$kind . '.log';
-
+    \$kind = \$log_download_kinds[\$log_type];
     \$size_cmd = sprintf(
-        'sudo /opt/killbot/read_apache_log.sh %s %s check 2>/dev/null',
+        'sudo /opt/killbot/read_apache_log.sh %s %s check %s 2>/dev/null',
         escapeshellarg(\$domain_no_www),
-        escapeshellarg(\$kind)
+        escapeshellarg(\$kind),
+        escapeshellarg(\$log_rotation)
     );
     \$size = trim((string) shell_exec(\$size_cmd));
     if (\$size === '' || !ctype_digit(\$size)) {
-        die("Log file not found: " . \$log_file);
+        http_response_code(502);
+        die('ERROR: Unable to inspect Apache log.');
     }
-    
-    // Build the download file name
-    \$download_name = \$domain_no_www . '_' . \$type . '_' . date('Y-m-d_H-i-s') . '.log';
-    
-    // Set download headers
-    header('Content-Description: File Transfer');
+    if ((int) \$size === 0) {
+        http_response_code(204);
+        exit;
+    }
+
+    \$filename = \$domain_no_www . '.' . \$kind . '.log' . (\$log_rotation === 'rotated' ? '.1' : '');
     header('Content-Type: text/plain');
-    header('Content-Disposition: attachment; filename="' . \$download_name . '"');
-    header('Content-Length: ' . \$size);
-    header('Cache-Control: no-cache, must-revalidate');
-    header('Pragma: no-cache');
-    header('Expires: 0');
-    
+    header('Content-Disposition: attachment; filename="' . \$filename . '"');
+    header('Cache-Control: no-store');
+
     \$cat_cmd = sprintf(
-        'sudo /opt/killbot/read_apache_log.sh %s %s',
+        'sudo /opt/killbot/read_apache_log.sh %s %s cat %s',
         escapeshellarg(\$domain_no_www),
-        escapeshellarg(\$kind)
+        escapeshellarg(\$kind),
+        escapeshellarg(\$log_rotation)
     );
     passthru(\$cat_cmd);
     exit;

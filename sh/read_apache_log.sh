@@ -4,6 +4,7 @@ set -euo pipefail
 DOMAIN="${1:-}"
 KIND="${2:-access}"
 MODE="${3:-cat}"
+ROTATION="${4:-current}"
 
 if [[ ! "$DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || [[ "$DOMAIN" == *..* ]]; then
     echo "Invalid domain" >&2
@@ -21,14 +22,29 @@ case "$KIND" in
         ;;
 esac
 
-if [ ! -f "$FILE" ]; then
-    echo "Log file not found: $FILE" >&2
-    exit 2
-fi
+case "$ROTATION" in
+    current) ;;
+    rotated) FILE="$FILE.1" ;;
+    *) echo "Invalid log rotation" >&2; exit 1 ;;
+esac
+case "$MODE" in
+    cat|check) ;;
+    *) echo "Invalid log read mode" >&2; exit 1 ;;
+esac
 
-if [ "$MODE" = "check" ]; then
-    stat -c '%s' "$FILE"
+if [[ -L "$FILE" ]]; then
+    echo "Log file is a symlink" >&2
+    exit 1
+fi
+if [[ ! -f "$FILE" || ! -s "$FILE" ]]; then
+    if [[ "$MODE" == check ]]; then
+        printf '0\n'
+    fi
     exit 0
 fi
 
-cat "$FILE"
+if [[ "$MODE" == check ]]; then
+    stat -c '%s' -- "$FILE"
+else
+    cat -- "$FILE"
+fi
